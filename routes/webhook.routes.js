@@ -9,28 +9,11 @@ import {
   RETARGETING_DISCOUNT_AMOUNT,
 } from '../utils/campaign-source.util.js';
 import { sendSMS, smsTemplates } from '../services/sms.service.js';
+// 💰 Prix total selon la quantité (prix1 / prix2 / prix3, puis prix3 − prix2 par unité au-delà de 3)
+import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
 
 const router = express.Router();
 import prisma from '../config/prisma.js';
-
-// 💰 Fonction pour calculer le prix total selon la quantité et les prix variantes
-function calculatePriceByQuantity(product, quantity) {
-  const qty = parseInt(quantity) || 1;
-  
-  // Si le produit a des prix variantes définis
-  if (product.prix1 || product.prix2 || product.prix3) {
-    if (qty === 1 && product.prix1) {
-      return product.prix1; // Prix pour 1 unité
-    } else if (qty === 2 && product.prix2) {
-      return product.prix2; // Prix pour 2 unités
-    } else if (qty >= 3 && product.prix3) {
-      return product.prix3; // Prix pour 3+ unités
-    }
-  }
-  
-  // Sinon, utiliser le prix unitaire × quantité
-  return product.prixUnitaire * qty;
-}
 
 // Middleware pour vérifier l'API Key (sécurité webhook Make)
 const verifyApiKey = (req, res, next) => {

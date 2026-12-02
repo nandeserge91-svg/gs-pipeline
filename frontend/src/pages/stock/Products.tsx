@@ -835,7 +835,7 @@ export default function Products() {
                   
                   <div>
                     <label className="block text-xs font-medium text-gray-700 mb-1">
-                      Prix pour 3+
+                      Prix pour 3
                     </label>
                     <input
                       type="number"
@@ -850,7 +850,8 @@ export default function Products() {
                 </div>
                 
                 <p className="text-xs text-blue-600 mt-2">
-                  💡 Exemple : 1 produit = 10 000 F, 2 produits = 18 000 F, 3+ produits = 25 000 F
+                  💡 Exemple : 1 produit = 10 000 F, 2 produits = 18 000 F, 3 produits = 25 000 F.
+                  Au-delà de 3, chaque produit en plus coûte prix 3 − prix 2 (ici 7 000 F) : 4 produits = 32 000 F
                 </p>
               </div>
 
@@ -1061,7 +1062,7 @@ export default function Products() {
                   
                   <div>
                     <label className="block text-xs font-medium text-gray-700 mb-1">
-                      Prix pour 3+
+                      Prix pour 3
                     </label>
                     <input
                       type="number"
@@ -1076,7 +1077,8 @@ export default function Products() {
                 </div>
                 
                 <p className="text-xs text-blue-600 mt-2">
-                  💡 Exemple : 1 produit = 10 000 F, 2 produits = 18 000 F, 3+ produits = 25 000 F
+                  💡 Exemple : 1 produit = 10 000 F, 2 produits = 18 000 F, 3 produits = 25 000 F.
+                  Au-delà de 3, chaque produit en plus coûte prix 3 − prix 2 (ici 7 000 F) : 4 produits = 32 000 F
                 </p>
               </div>
 

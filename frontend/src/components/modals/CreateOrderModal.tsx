@@ -3,6 +3,7 @@ import { X, Package, User, Phone, MapPin, ShoppingCart } from 'lucide-react';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { ordersApi, productsApi } from '@/lib/api';
+import { calculatePriceByQuantity } from '@/utils/priceByQuantity';
 
 interface CreateOrderModalProps {
   onClose: () => void;
@@ -46,19 +47,9 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
     if (formData.productId && formData.quantite > 0) {
       const selectedProduct = products.find((p: any) => p.id === formData.productId);
       if (selectedProduct) {
-        let price = selectedProduct.prixUnitaire;
-        
-        // Calculer le prix selon la quantité (prix variantes)
-        if (formData.quantite === 1 && selectedProduct.prix1) {
-          price = selectedProduct.prix1;
-        } else if (formData.quantite === 2 && selectedProduct.prix2) {
-          price = selectedProduct.prix2;
-        } else if (formData.quantite >= 3 && selectedProduct.prix3) {
-          price = selectedProduct.prix3;
-        } else {
-          price = selectedProduct.prixUnitaire * formData.quantite;
-        }
-        
+        // Prix selon la quantité (prix variantes), même règle que le serveur
+        const price = calculatePriceByQuantity(selectedProduct, formData.quantite);
+
         setFormData(prev => ({ ...prev, montant: price }));
       }
     }

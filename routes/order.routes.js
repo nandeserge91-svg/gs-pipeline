@@ -83,25 +83,6 @@ async function autoReturnExpiredRdvToCallList(userId) {
   return expiredRdvOrders.length;
 }
 
-// 💰 Fonction pour calculer le prix total selon la quantité et les prix variantes
-function calculatePriceByQuantity(product, quantity) {
-  const qty = parseInt(quantity) || 1;
-  
-  // Si le produit a des prix variantes définis
-  if (product.prix1 || product.prix2 || product.prix3) {
-    if (qty === 1 && product.prix1) {
-      return product.prix1; // Prix pour 1 unité
-    } else if (qty === 2 && product.prix2) {
-      return product.prix2; // Prix pour 2 unités
-    } else if (qty >= 3 && product.prix3) {
-      return product.prix3; // Prix pour 3+ unités
-    }
-  }
-  
-  // Sinon, utiliser le prix unitaire × quantité
-  return product.prixUnitaire * qty;
-}
-
 // Toutes les routes nécessitent authentification
 router.use(authenticate);
 
