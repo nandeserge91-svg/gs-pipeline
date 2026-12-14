@@ -14,6 +14,7 @@ import {
 } from '../services/express-reminder.service.js';
 import { cleanPhoneNumber } from '../utils/phone.util.js';
 import { startOfAppDay, endOfAppDay, startOfTodayAppDay } from '../utils/appDayBounds.js';
+import { montantApresChangementQuantite } from '../utils/price-by-quantity.util.js';
 
 const router = express.Router();
 import prisma from '../config/prisma.js';
@@ -1044,9 +1045,10 @@ router.put('/:id/quantite', authorize('ADMIN', 'GESTIONNAIRE'), [
       });
     }
 
-    // Calculer le nouveau montant basé sur le prix unitaire
-    const prixUnitaire = order.montant / order.quantite;
-    const nouveauMontant = prixUnitaire * quantite;
+    // Nouveau montant : la fiche produit fait foi (prix pour 1 / 2 / 3, remise Retargeting comprise),
+    // y compris pour une commande de tunnel arrivée avec son propre prix (règle du client, 14/12/2026).
+    // Sans produit lié : au prorata de l'ancien montant, comme avant.
+    const nouveauMontant = montantApresChangementQuantite(order, order.product, quantite);
 
     // Pas de vérification de stock - on autorise les modifications même avec stock insuffisant
     // Le stock sera renouvelé plus tard

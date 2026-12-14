@@ -11,6 +11,8 @@ import {
 import { sendSMS, smsTemplates } from '../services/sms.service.js';
 // 💰 Prix total selon la quantité (prix1 / prix2 / prix3, puis prix3 − prix2 par unité au-delà de 3)
 import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
+// 💰 Montant envoyé par un tunnel de vente (« montant_total ») : il fait foi sur la fiche produit
+import { lireMontantTunnel } from '../utils/montant-tunnel.util.js';
 
 const router = express.Router();
 import prisma from '../config/prisma.js';
@@ -289,7 +291,8 @@ router.post('/google-sheet', [
       offre,         // Nom de l'offre/produit
       tag,           // Tag optionnel
       quantite,      // Quantité du produit
-      notes          // 🆕 Notes (taille, code, etc.)
+      notes,         // 🆕 Notes (taille, code, etc.)
+      montant_total  // 🆕 Total de la commande en FCFA, envoyé par le tunnel de vente (optionnel)
     } = req.body;
 
     console.log('📥 Commande reçue depuis Google Sheet:', {
@@ -297,7 +300,8 @@ router.post('/google-sheet', [
       telephone,
       ville,
       offre: offre || tag,
-      quantite: quantite || 1
+      quantite: quantite || 1,
+      montant_total
     });
 
     // 🆕 NETTOYAGE DU TAG : Enlever le préfixe de quantité (1_, 2_, 3_)
@@ -376,18 +380,28 @@ router.post('/google-sheet', [
     // Si aucun produit trouvé, utiliser un produit par défaut ou créer sans produit
     const baseAmount = product ? calculatePriceByQuantity(product, orderQuantity) : 0;
     const discountedAmount = applyRetargetingDiscount(baseAmount, sourceAttribution.campaignSource);
+
+    // 💰 Le montant envoyé par le tunnel fait foi (règle du client, 14/12/2026), même si la fiche
+    // produit donne un autre prix. Il est déjà final : aucune remise n'y est ajoutée.
+    // Sans montant utilisable, la fiche produit décide, comme avant.
+    const montantTunnel = lireMontantTunnel(montant_total);
+    if (montantTunnel === null && montant_total !== undefined && montant_total !== null && String(montant_total).trim() !== '') {
+      console.log('⚠️ montant_total inutilisable, prix de la fiche produit utilisé:', montant_total);
+    }
+    const montantCommande = montantTunnel !== null ? montantTunnel : (product ? discountedAmount : 0);
+
     const productData = product ? {
       produitNom: product.nom,
       productId: product.id,
-      montant: discountedAmount,
+      montant: montantCommande,
       quantite: orderQuantity
     } : {
       produitNom: offre || tag || 'Produit non spécifié',
       productId: null,
-      montant: 0,
+      montant: montantCommande,
       quantite: orderQuantity
     };
-    
+
     if (product) {
       console.log('💰 Calcul prix Google Sheet:', {
         quantité: orderQuantity,
@@ -396,8 +410,12 @@ router.post('/google-sheet', [
         prix3: product.prix3,
         prixUnitaire: product.prixUnitaire,
         remiseRetargeting: sourceAttribution.campaignSource === 'Facebook Retargeting' ? RETARGETING_DISCOUNT_AMOUNT : 0,
+        montantFicheProduit: discountedAmount,
+        montantTunnel,
         montantTotal: productData.montant
       });
+    } else if (montantTunnel !== null) {
+      console.log('💰 Produit introuvable, montant du tunnel utilisé:', montantTunnel);
     }
 
     // Nettoyer le numéro de téléphone (ajouter +, enlever espaces)

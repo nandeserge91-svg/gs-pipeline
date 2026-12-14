@@ -1,3 +1,5 @@
+import { applyRetargetingDiscount } from './campaign-source.util.js';
+
 // 💰 Montant total d'une commande selon la quantité et les prix du produit.
 //
 // prix1 = total pour 1 unité, prix2 = total pour 2 unités, prix3 = total pour 3 unités.
@@ -23,4 +25,29 @@ export function calculatePriceByQuantity(product, quantity) {
   }
 
   return product.prixUnitaire * qty;
+}
+
+// 🔢 Montant d'une commande après un changement de quantité (PUT /api/orders/:id/quantite).
+//
+// Règle du client (14/12/2026) : le nouveau montant suit la fiche produit (calculatePriceByQuantity),
+// remise Retargeting comprise, comme à la création d'une commande. C'est vrai aussi pour une commande
+// de tunnel arrivée avec son propre prix : après un changement de quantité, la fiche produit fait foi.
+// Sans produit lié, ou si la fiche produit donne 0, le montant reste au prorata (ancienne règle).
+//
+// Même règle dans l'aperçu de l'interface : frontend/src/utils/priceByQuantity.ts.
+export function montantApresChangementQuantite(order, product, quantite) {
+  const nouvelleQuantite = parseInt(quantite) || 1;
+
+  if (product) {
+    const montantFiche = applyRetargetingDiscount(
+      calculatePriceByQuantity(product, nouvelleQuantite),
+      order.sourceCampagne
+    );
+    if (montantFiche > 0) {
+      return montantFiche;
+    }
+  }
+
+  const ancienneQuantite = parseInt(order.quantite) || 1;
+  return (order.montant / ancienneQuantite) * nouvelleQuantite;
 }

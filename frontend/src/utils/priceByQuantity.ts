@@ -26,3 +26,29 @@ export function calculatePriceByQuantity(product: PrixParQuantite, quantity: num
 
   return product.prixUnitaire * qty;
 }
+
+// Remise Retargeting retirée une fois du total : même valeur que RETARGETING_DISCOUNT_AMOUNT (utils/campaign-source.util.js).
+export const REMISE_RETARGETING = 1000;
+
+// Montant après un changement de quantité : même règle que le serveur (montantApresChangementQuantite,
+// utils/price-by-quantity.util.js). La fiche produit fait foi, remise Retargeting comprise, même pour une
+// commande de tunnel arrivée avec son propre prix. Sans fiche produit (ou si elle donne 0) : au prorata.
+export function montantApresChangementQuantite(
+  order: { montant: number; quantite: number; sourceCampagne?: string | null },
+  product: PrixParQuantite | null | undefined,
+  quantite: number
+): number {
+  const nouvelleQuantite = Math.floor(Number(quantite)) || 1;
+
+  if (product) {
+    const base = calculatePriceByQuantity(product, nouvelleQuantite);
+    const remise = String(order.sourceCampagne || '').toLowerCase().includes('retarget') ? REMISE_RETARGETING : 0;
+    const montantFiche = Math.max(0, base - remise);
+    if (montantFiche > 0) {
+      return montantFiche;
+    }
+  }
+
+  const ancienneQuantite = Math.floor(Number(order.quantite)) || 1;
+  return (order.montant / ancienneQuantite) * nouvelleQuantite;
+}

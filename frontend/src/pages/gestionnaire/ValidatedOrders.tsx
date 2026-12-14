@@ -4,6 +4,7 @@ import { Check, Search, Edit2, MapPin, MessageSquare, Trash2 } from 'lucide-reac
 import toast from 'react-hot-toast';
 import { deliveryApi, usersApi, ordersApi } from '@/lib/api';
 import { formatCurrency, formatDateTime } from '@/utils/statusHelpers';
+import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
 import type { Order } from '@/types';
 import { useAuthStore } from '@/store/authStore';
 
@@ -420,14 +421,7 @@ export default function ValidatedOrders() {
                 className="input"
                 autoFocus
               />
-              <p className="text-xs text-gray-500 mt-1">
-                Prix unitaire: {formatCurrency(selectedOrder.montant / selectedOrder.quantite)}
-              </p>
-              {newQuantite !== selectedOrder.quantite && (
-                <p className="text-sm text-primary-600 mt-2 font-semibold">
-                  → Nouveau montant: {formatCurrency((selectedOrder.montant / selectedOrder.quantite) * newQuantite)}
-                </p>
-              )}
+              <ApercuMontantQuantite order={selectedOrder} quantite={newQuantite} />
             </div>
 
             <div className="flex gap-2 mt-6">

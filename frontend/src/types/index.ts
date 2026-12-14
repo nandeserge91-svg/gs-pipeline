@@ -39,6 +39,7 @@ export interface Order {
   clientAdresse?: string;
   produitNom: string;
   produitPage?: string;
+  productId?: number | null;
   quantite: number;
   montant: number;
   sourceCampagne?: string;

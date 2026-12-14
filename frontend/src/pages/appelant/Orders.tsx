@@ -8,6 +8,7 @@ import type { Order } from '@/types';
 import ExpeditionModal from '@/components/modals/ExpeditionModal';
 import ExpressModal from '@/components/modals/ExpressModal';
 import CreateOrderModal from '@/components/modals/CreateOrderModal';
+import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
 import { useAuthStore } from '@/store/authStore';
 
 // 🚀 PAGINATION SERVEUR
@@ -972,14 +973,7 @@ export default function Orders() {
                 className="input"
                 autoFocus
               />
-              <p className="text-xs text-gray-500 mt-1">
-                Prix unitaire: {formatCurrency(selectedOrder.montant / selectedOrder.quantite)}
-              </p>
-              {newQuantite !== selectedOrder.quantite && (
-                <p className="text-sm text-primary-600 mt-2 font-semibold">
-                  → Nouveau montant: {formatCurrency((selectedOrder.montant / selectedOrder.quantite) * newQuantite)}
-                </p>
-              )}
+              <ApercuMontantQuantite order={selectedOrder} quantite={newQuantite} />
             </div>
 
             <div className="flex gap-2 mt-6">
