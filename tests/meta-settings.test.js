@@ -78,15 +78,15 @@ test('les quatre routes exigent un administrateur connecté', async () => {
   }
 });
 
-test('la lecture expose les produits et les réglages locaux, sans envoi ni valeur', async () => {
+test('la lecture indique la valeur prévue pour Purchase et aucun envoi direct', async () => {
   const { status, body } = await request('GET', '/');
   assert.equal(status, 200);
   assert.deepEqual(body.pixels, [{ id: 1, ...draft }]);
   assert.equal(body.products[0].id, 4);
   assert.deepEqual(body.observation.counts, {});
-  assert.equal(body.eventName, 'CommandeLivreePayee');
+  assert.equal(body.eventName, 'Purchase');
   assert.equal(body.transmission, false);
-  assert.equal(body.includeValue, false);
+  assert.equal(body.includeValue, true);
 });
 
 test('brouillon sans produit, observation avec produits, puis retrait des associations', async () => {

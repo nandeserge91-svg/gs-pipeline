@@ -129,9 +129,9 @@ test('Réglages Meta sur PostgreSQL local', {
       await denied('DELETE', path, status);
     }
     const state = await list();
-    assert.equal(state.eventName, 'CommandeLivreePayee');
+    assert.equal(state.eventName, 'Purchase');
     assert.equal(state.transmission, false);
-    assert.equal(state.includeValue, false);
+    assert.equal(state.includeValue, true);
     assert.deepEqual(state.pixels.filter(p => pixelIds.includes(p.pixelId)), [created]);
     assert.deepEqual(state.products.filter(p => codes.includes(p.code)),
       [first, second].map(({ id, code, nom, actif }) => ({ id, code, nom, actif })));

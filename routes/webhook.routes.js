@@ -9,7 +9,8 @@ import {
   RETARGETING_DISCOUNT_AMOUNT,
 } from '../utils/campaign-source.util.js';
 import { sendSMS, smsTemplates } from '../services/sms.service.js';
-import { verifyCfaOrigin } from '../services/cfa-signature.service.js';
+import { verifyCfaOrigin, verifyCfaDelivery } from '../services/cfa-signature.service.js';
+import { readCfaPurchase } from '../services/meta-paid-delivery.service.js';
 // 💰 Prix total selon la quantité (prix1 / prix2 / prix3, puis prix3 − prix2 par unité au-delà de 3)
 import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
 // 💰 Montant envoyé par un tunnel de vente (« montant_total ») : il fait foi sur la fiche produit
@@ -529,6 +530,27 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
 }
 
 router.post('/google-sheet', googleSheetHandlers());
+
+// Consultation signée de WordPress. AFGestion ne contacte pas Meta.
+export function cfaDeliveryHandler({ db = prisma, publicKey, clock = () => new Date() } = {}) {
+  return async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const now = clock();
+    let request;
+    try {
+      request = verifyCfaDelivery(req.body, publicKey, now);
+    } catch {
+      return res.status(401).json({ error: 'Requête non autorisée.' });
+    }
+    try {
+      return res.json(await readCfaPurchase(db, request, now));
+    } catch {
+      return res.status(500).json({ error: 'Vérification de livraison indisponible.' });
+    }
+  };
+}
+
+router.post('/cfa-delivery', cfaDeliveryHandler());
 
 export default router;
 

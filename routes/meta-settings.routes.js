@@ -147,7 +147,7 @@ router.get('/', settingsRoute(async (req, res) => {
     observation: await getMetaObservation(prisma, pixels),
     eventName: PAID_EVENT_NAME,
     transmission: false,
-    includeValue: false
+    includeValue: true
   });
 }));
 

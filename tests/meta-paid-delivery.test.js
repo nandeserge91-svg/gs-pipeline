@@ -31,7 +31,7 @@ test('le statut actuel seul confirme le paiement, aucune lecture de montant, de 
   } } };
   const results = await listCfaPaidDeliveries(db, pixel);
   assert.deepEqual(results, [{
-    orderId: 10, eventName: 'CommandeLivreePayee', eventId: 'cfa-livree-' + uid,
+    orderId: 10, eventName: 'Purchase', eventId: 'cfa-livree-' + uid,
     ref: 'test', metaClick: false, adId: null, deliveredAt: null,
   }]);
   assert.deepEqual(await listCfaPaidDeliveries(db, pixel), results);

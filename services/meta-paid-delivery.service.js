@@ -1,9 +1,40 @@
 import { CFA_TUNNEL } from './cfa-signature.service.js';
 
-export const PAID_EVENT_NAME = 'CommandeLivreePayee';
+export const PAID_EVENT_NAME = 'Purchase';
+const paidEventId = uid => 'cfa-livree-' + uid;
+const sevenDaysMs = 7 * 86400000;
 
 export function observesCfa(pixel) {
   return pixel?.observe === true && pixel.productIds?.length > 0 && pixel.tunnelUrls?.includes(CFA_TUNNEL);
+}
+
+// Seul le tunnel authentifié peut consulter la vente. Produit, pixel et page
+// doivent encore être associés dans le même réglage au moment de la lecture.
+export async function readCfaPurchase(db, { uid, ref, pixelId }, now = new Date()) {
+  const order = await db.order.findFirst({
+    where: {
+      deliveryType: 'LOCAL',
+      status: 'LIVREE',
+      attribution: { is: { uid, ref, tunnelUrl: CFA_TUNNEL } },
+      product: { is: {
+        metaPixelLink: { is: {
+          metaPixel: { is: { pixelId, observe: true, tunnels: { some: { url: CFA_TUNNEL } } } }
+        } }
+      } }
+    },
+    select: { deliveredAt: true, montant: true }
+  });
+
+  // Ne jamais inventer de date ou de prix, même si le produit a un tarif.
+  const time = order?.deliveredAt?.getTime();
+  if (!Number.isFinite(time) || time > now.getTime() || time <= now.getTime() - sevenDaysMs ||
+      !Number.isSafeInteger(order.montant) || order.montant <= 0) {
+    return { uid, ref, pixelId, eligible: false };
+  }
+  return {
+    uid, ref, pixelId, eligible: true, eventName: PAID_EVENT_NAME, eventId: paidEventId(uid),
+    eventTime: Math.floor(time / 1000), value: order.montant, currency: 'XOF'
+  };
 }
 
 // Lecture locale uniquement. Une attribution signée correspond à une seule commande.
@@ -36,7 +67,7 @@ export async function listCfaPaidDeliveries(db, pixel, period) {
     orderId: id, ref: attribution.ref,
     eventName: PAID_EVENT_NAME,
     // Même identifiant en cas de double validation ou de retour au statut LIVREE.
-    eventId: 'cfa-livree-' + attribution.uid,
+    eventId: paidEventId(attribution.uid),
     deliveredAt, metaClick: attribution.metaClick, adId: attribution.adId,
   }));
 }

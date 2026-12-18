@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { CFA_TUNNEL } from '../services/cfa-signature.service.js';
 import { getMetaObservation } from '../services/meta-observation.service.js';
-import { listCfaPaidDeliveries } from '../services/meta-paid-delivery.service.js';
+import { listCfaPaidDeliveries, readCfaPurchase } from '../services/meta-paid-delivery.service.js';
 
 const testUrl = process.env.META_TEST_DATABASE_URL;
 
@@ -66,7 +66,7 @@ test('PostgreSQL local : livraisons payées Comble-Fente, corrections et périod
     const [event] = await list();
     // Liste exhaustive des champs publics. Pas de prix, téléphone, nom, adresse ni note.
     assert.deepEqual(event, {
-      orderId: first.id, ref: first.ref, eventName: 'CommandeLivreePayee',
+      orderId: first.id, ref: first.ref, eventName: 'Purchase',
       eventId: 'cfa-livree-' + first.uid, deliveredAt: since, metaClick: true, adId
     });
     await update({ status: 'LIVREE', deliveredAt: until });
@@ -83,11 +83,11 @@ test('PostgreSQL local : livraisons payées Comble-Fente, corrections et périod
     const untracked = await createOrder({ deliveredAt: middle }, { metaClick: false, adId: null });
     const noDate = await createOrder({ deliveredAt: null });
     const expired = await createOrder({ deliveredAt: new Date(since.getTime() - 1) });
-    await createOrder({ deliveredAt: new Date(until.getTime() + 1) });
-    await createOrder({ productId: other.id });
-    await createOrder({}, { tunnelUrl: otherUrl });
-    await createOrder({ deliveryType: 'EXPEDITION' });
-    await createOrder({ deliveryType: 'EXPRESS' });
+    const future = await createOrder({ deliveredAt: new Date(until.getTime() + 1) });
+    const wrongProduct = await createOrder({ productId: other.id });
+    const wrongPage = await createOrder({}, { tunnelUrl: otherUrl });
+    const prepaid = await createOrder({ deliveryType: 'EXPEDITION' });
+    const express = await createOrder({ deliveryType: 'EXPRESS' });
     for (const status of ['NOUVELLE', 'A_APPELER', 'VALIDEE', 'ANNULEE', 'INJOIGNABLE',
       'ASSIGNEE', 'REFUSEE', 'ANNULEE_LIVRAISON', 'RETOURNE', 'EXPEDITION',
       'EXPRESS', 'EXPRESS_ARRIVE', 'EXPRESS_LIVRE']) {
@@ -117,6 +117,43 @@ test('PostgreSQL local : livraisons payées Comble-Fente, corrections et périod
         { orderId: second.id, ref: second.ref, deliveredAt: since, adId: null }
       ]
     });
+
+    // Dans la transaction de test uniquement, rattacher le tunnel à un pixel
+    // éphémère. Le rollback restaure aussi son éventuelle configuration initiale.
+    const pixelId = String(randomInt(10_000_000_000_000, 100_000_000_000_000));
+    const configured = await tx.metaPixel.create({
+      data: { name: 'Test CFA', pixelId, observe: true, products: { create: { productId: product.id } } }
+    });
+    const purchase = ({ uid, ref }, fields = {}) => readCfaPurchase(tx, { uid, ref, pixelId, ...fields }, until);
+    assert.equal((await purchase(first)).eligible, false);
+    await tx.metaPixelTunnel.upsert({
+      where: { url: CFA_TUNNEL },
+      update: { metaPixelId: configured.id },
+      create: { url: CFA_TUNNEL, metaPixelId: configured.id }
+    });
+    for (const item of [wrongProduct, wrongPage, prepaid, express, removed, noDate, second, expired, future]) {
+      assert.deepEqual(await purchase(item), { uid: item.uid, ref: item.ref, pixelId, eligible: false });
+    }
+    assert.equal((await purchase(first, { ref: second.ref })).eligible, false);
+    assert.equal((await purchase(first, { uid: randomUUID() })).eligible, false);
+    assert.equal((await purchase(first, { pixelId: pixelId + '1' })).eligible, false);
+    assert.equal((await purchase(untracked)).eligible, true);
+    for (const montant of [0, -4900, 4.5]) {
+      await update({ montant });
+      assert.equal((await purchase(first)).eligible, false);
+    }
+    await update({ montant: 7350 });
+    const accepted = {
+      uid: first.uid, ref: first.ref, pixelId, eligible: true, eventName: 'Purchase', eventId: event.eventId,
+      eventTime: Math.floor(until.getTime() / 1000), value: 7350, currency: 'XOF'
+    };
+    assert.deepEqual(await purchase(first), accepted);
+    await update({ status: 'REFUSEE' });
+    assert.equal((await purchase(first)).eligible, false);
+    await update({ status: 'LIVREE' });
+    assert.deepEqual(await purchase(first), accepted);
+    await tx.metaPixel.update({ where: { id: configured.id }, data: { observe: false } });
+    assert.equal((await purchase(first)).eligible, false);
     throw rollback;
   }, { timeout: 30000 }), error => error === rollback);
 });

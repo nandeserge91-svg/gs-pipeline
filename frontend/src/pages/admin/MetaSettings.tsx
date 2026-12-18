@@ -23,7 +23,7 @@ type Settings = {
   products: Product[];
   eventName: string;
   transmission: false;
-  includeValue: false;
+  includeValue: boolean;
   observation: { counts: Record<number, Totals>; origins?: Record<number, Origins>; since: string; until: string };
 };
 
@@ -221,7 +221,7 @@ function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: S
               <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700" disabled={!draft.productIds.length}
                 checked={draft.observe} onChange={e => setDraft({ ...draft, observe: e.target.checked })} />
               <span><strong>Observer les livraisons dans AFGestion</strong>
-                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours, toutes sources confondues. Aucun envoi à Meta.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours. Pour Comble-Fente Auto, le site peut aussi vérifier les ventes encaissées. Désactiver cette option suspend cette vérification.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
               </span>
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
@@ -272,9 +272,12 @@ export default function MetaSettings() {
       </header>
       <section className="flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
         <Lock size={18} className="mt-0.5 shrink-0 text-blue-700" />
-        <div className="min-w-0"><h2 className="font-semibold">Envois vers Meta désactivés</h2>
-          <p className="mt-1 leading-5">Le suivi reste dans AFGestion. L’événement prévu <strong className="break-all">{data.eventName}</strong> ne contient aucun prix.
-            Les pixels déjà installés sur les boutiques restent inchangés.</p>
+        <div className="min-w-0"><h2 className="font-semibold">Paiement à la livraison · Comble-Fente Auto</h2>
+          {data.includeValue && data.eventName === 'Purchase' ? <>
+            <p className="mt-1 leading-5">Une fois ce suivi activé sur le site, chaque nouvelle commande déclenche <strong>Lead</strong> sans montant.
+              Pour une commande locale passée au statut « Livrée », le site peut envoyer <strong>Purchase</strong> avec le montant de la commande en FCFA (XOF).</p>
+            <p className="mt-1 leading-5">AFGestion confirme la livraison au site. Les totaux ci-dessous indiquent les ventes enregistrées dans AFGestion et ne confirment pas la réception des événements par Meta.</p>
+          </> : <p className="mt-1 leading-5">Le suivi des livraisons reste local. AFGestion n’envoie aucun événement directement à Meta.</p>}
         </div>
       </section>
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
