@@ -183,6 +183,7 @@ model Order {
 // de la commande. Ces données ne font pas partie des champs publics d'Order.
 model OrderAttribution {
   uid        String   @id @db.Uuid
+  notice     CfaDeliveryNotice?
   orderId    Int?     @unique
   order      Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
   ref        String
@@ -197,6 +198,33 @@ model OrderAttribution {
 
   @@index([tunnelUrl, createdAt])
   @@map("order_attributions")
+}
+
+// Clé du serveur AFGestion. WordPress n'enregistre que la partie publique.
+model CfaNoticeKey {
+  id         Int      @id
+  privateKey String
+  publicKey  String
+  createdAt  DateTime @default(now())
+
+  @@map("cfa_notice_keys")
+}
+
+// Une notification par commande. Aucun nom, téléphone, cookie ou jeton Meta.
+model CfaDeliveryNotice {
+  uid           String           @id @db.Uuid
+  attribution   OrderAttribution @relation(fields: [uid], references: [uid], onDelete: Cascade)
+  pixelId       String           @db.VarChar(25)
+  status        String           @default("pending") @db.VarChar(20)
+  attempts      Int              @default(0)
+  nextAttemptAt DateTime?        @default(now())
+  claimId       String?          @db.Uuid
+  lastHttp      Int?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([nextAttemptAt])
+  @@map("cfa_delivery_notices")
 }
 
 // Historique des changements de statut

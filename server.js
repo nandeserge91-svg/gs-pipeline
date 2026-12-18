@@ -28,6 +28,7 @@ import { scheduleCleanupJob } from './jobs/cleanupPhotos.js';
 import { scheduleMarketingRelaunchJobs } from './jobs/marketingRelaunchJobs.js';
 import { scheduleExpressReminderJobs } from './jobs/expressReminderJobs.js';
 import { startSmsEnvoieOutbox } from './services/smsenvoie.service.js';
+import { cfaNoticeDispatcher } from './jobs/cfaDeliveryNotices.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -80,6 +81,9 @@ scheduleExpressReminderJobs();
 
 // 📱 File d'envoi SMSEnvoie (téléphone Xiaomi1) : ≤ 10 requêtes/minute imposées par l'API
 startSmsEnvoieOutbox();
+
+// Reprendre les notifications de livraison déjà validées avant un redémarrage.
+cfaNoticeDispatcher.wake();
 
 // Route de test
 app.get('/', (req, res) => {

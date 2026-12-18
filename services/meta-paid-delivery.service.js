@@ -58,7 +58,10 @@ export async function listCfaPaidDeliveries(db, pixel, period) {
     },
     select: {
       id: true, deliveredAt: true,
-      attribution: { select: { uid: true, ref: true, metaClick: true, adId: true } },
+      attribution: { select: {
+        uid: true, ref: true, metaClick: true, adId: true,
+        notice: { select: { status: true } },
+      } },
     },
     orderBy: [{ deliveredAt: 'desc' }, { id: 'desc' }],
   });
@@ -69,6 +72,7 @@ export async function listCfaPaidDeliveries(db, pixel, period) {
     // Même identifiant en cas de double validation ou de retour au statut LIVREE.
     eventId: paidEventId(attribution.uid),
     deliveredAt, metaClick: attribution.metaClick, adId: attribution.adId,
+    ...(attribution.notice && { noticeStatus: attribution.notice.status }),
   }));
 }
 
@@ -81,8 +85,9 @@ export function summarizeCfaPaidDeliveries(deliveries) {
     withAd: dated.filter(item => item.adId).length,
     withClick: dated.filter(item => item.metaClick).length,
     undated: deliveries.length - dated.length,
-    recent: dated.slice(0, 10).map(({ orderId, ref, deliveredAt, adId }) => ({
+    recent: dated.slice(0, 10).map(({ orderId, ref, deliveredAt, adId, noticeStatus }) => ({
       orderId, ref, deliveredAt, adId,
+      ...(noticeStatus !== undefined && { noticeStatus }),
     })),
   };
 }

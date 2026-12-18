@@ -15,6 +15,8 @@ import {
 import { cleanPhoneNumber } from '../utils/phone.util.js';
 import { startOfAppDay, endOfAppDay, startOfTodayAppDay } from '../utils/appDayBounds.js';
 import { montantApresChangementQuantite } from '../utils/price-by-quantity.util.js';
+import { enqueueCfaDelivery } from '../services/cfa-delivery-notice.service.js';
+import { cfaNoticeDispatcher } from '../jobs/cfaDeliveryNotices.js';
 
 const router = express.Router();
 import prisma from '../config/prisma.js';
@@ -477,6 +479,8 @@ router.put('/:id/status', async (req, res) => {
       }
     }
 
+    const newLocalDelivery = status === 'LIVREE' && order.status !== 'LIVREE' && order.deliveryType === 'LOCAL';
+    let notifyCfa = false;
     // Transaction pour gérer le statut + stock de manière cohérente
     const updatedOrder = await prisma.$transaction(async (tx) => {
       // 🆕 AMÉLIORATION: Préparer les données de mise à jour
@@ -491,7 +495,7 @@ router.put('/:id/status', async (req, res) => {
             : user.role === 'APPELANT' && ['ANNULEE', 'INJOIGNABLE'].includes(status)
               ? (order.validatedAt || new Date())
               : order.validatedAt,
-        deliveredAt: status === 'LIVREE' ? new Date() : order.deliveredAt,
+        deliveredAt: status === 'LIVREE' && order.status !== 'LIVREE' ? statusChangedAt : order.deliveredAt,
         marketingCancelledAt: shouldScheduleMarketing
           ? statusChangedAt
           : status !== 'ANNULEE'
@@ -518,7 +522,14 @@ router.put('/:id/status', async (req, res) => {
 
       // Mettre à jour le statut de la commande
       const updated = await tx.order.update({
-        where: { id: parseInt(id) },
+        // Deux validations simultanées ne doivent pas consommer deux fois le stock.
+        where: {
+          id: parseInt(id),
+          ...(newLocalDelivery && {
+            status: order.status, deliveryType: 'LOCAL',
+            ...(user.role === 'LIVREUR' && { delivererId: user.id })
+          })
+        },
         data: updateData,
         include: {
           caller: {
@@ -616,8 +627,14 @@ router.put('/:id/status', async (req, res) => {
         }
       }
 
+      if (newLocalDelivery && ['LIVREUR', 'ADMIN', 'GESTIONNAIRE'].includes(user.role)) {
+        notifyCfa = await enqueueCfaDelivery(tx, updated);
+      }
       return updated;
     });
+
+    // Aucun appel réseau dans la transaction ou sur le chemin de réponse du livreur.
+    if (notifyCfa) cfaNoticeDispatcher.wake();
 
     // Créer l'historique
     await prisma.statusHistory.create({
@@ -701,6 +718,9 @@ router.put('/:id/status', async (req, res) => {
 
     res.json({ order: updatedOrder, message: 'Statut mis à jour avec succès.' });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(409).json({ error: 'La commande a changé. Actualisez la liste des livraisons.' });
+    }
     console.error('Erreur mise à jour statut:', error);
     res.status(500).json({ error: 'Erreur lors de la mise à jour du statut.' });
   }
@@ -1235,6 +1255,8 @@ router.put('/:id', authorize('ADMIN', 'GESTIONNAIRE'), async (req, res) => {
     
     // Ne pas permettre la modification du statut par cette route
     delete updateData.status;
+    delete updateData.attribution;
+    delete updateData.deliveredAt;
 
     const order = await prisma.order.update({
       where: { id: parseInt(id) },

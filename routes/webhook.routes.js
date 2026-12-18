@@ -10,6 +10,7 @@ import {
 } from '../utils/campaign-source.util.js';
 import { sendSMS, smsTemplates } from '../services/sms.service.js';
 import { verifyCfaOrigin, verifyCfaDelivery } from '../services/cfa-signature.service.js';
+import { getCfaNoticePublicKey } from '../services/cfa-notice-signature.service.js';
 import { readCfaPurchase } from '../services/meta-paid-delivery.service.js';
 // 💰 Prix total selon la quantité (prix1 / prix2 / prix3, puis prix3 − prix2 par unité au-delà de 3)
 import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
@@ -551,6 +552,20 @@ export function cfaDeliveryHandler({ db = prisma, publicKey, clock = () => new D
 }
 
 router.post('/cfa-delivery', cfaDeliveryHandler());
+
+export function cfaNoticeKeyHandler(db = prisma) {
+  return async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      const publicKey = await getCfaNoticePublicKey(db);
+      return res.json({ publicKey });
+    } catch {
+      return res.status(500).json({ error: 'Clé publique indisponible.' });
+    }
+  };
+}
+
+router.get('/cfa-notice-key', cfaNoticeKeyHandler());
 
 export default router;
 

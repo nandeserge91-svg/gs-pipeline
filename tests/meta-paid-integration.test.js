@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomInt, randomUUID, verify } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
-import { CFA_TUNNEL } from '../services/cfa-signature.service.js';
+import { CFA_TUNNEL, cfaPublicKey } from '../services/cfa-signature.service.js';
+import { enqueueCfaDelivery, dispatchCfaDelivery } from '../services/cfa-delivery-notice.service.js';
+import { getCfaNoticePublicKey } from '../services/cfa-notice-signature.service.js';
 import { getMetaObservation } from '../services/meta-observation.service.js';
 import { listCfaPaidDeliveries, readCfaPurchase } from '../services/meta-paid-delivery.service.js';
 
@@ -148,11 +150,54 @@ test('PostgreSQL local : livraisons payées Comble-Fente, corrections et périod
       eventTime: Math.floor(until.getTime() / 1000), value: 7350, currency: 'XOF'
     };
     assert.deepEqual(await purchase(first), accepted);
+    const enqueue = async item => enqueueCfaDelivery(tx, await tx.order.findUniqueOrThrow({
+      where: { id: item.id }, select: { id: true, status: true, deliveryType: true, productId: true }
+    }), until);
+    for (const item of [wrongProduct, wrongPage, prepaid, express]) {
+      assert.equal(await enqueue(item), false);
+    }
+    assert.equal(await enqueue(first), true);
+    assert.equal(await enqueue(first), false);
+    const publicKey = cfaPublicKey(await getCfaNoticePublicKey(tx));
+    const clock = () => until;
+    let transfers = 0;
+    const post = async ({ payload, signature }) => {
+      transfers++;
+      assert.ok(verify(null, Buffer.from('afgestion:comble-fente-auto:purchase:v1\n' + payload),
+        publicKey, Buffer.from(signature, 'base64url')));
+      const { eligible, ...wanted } = accepted;
+      assert.deepEqual(JSON.parse(Buffer.from(payload, 'base64url')), { ...wanted, timestamp: accepted.eventTime });
+      return { http: 200, ack: { status: 'sent', eventId: event.eventId } };
+    };
+    const run = (item, transport = post) => dispatchCfaDelivery(tx, item.uid, { clock, post: transport });
+    const concurrent = await Promise.all([run(first), run(first)]);
+    assert.deepEqual(concurrent.sort(), ['sent', 'skipped']);
+    assert.equal(transfers, 1);
+    assert.equal((await observation()).paid.recent.find(x => x.orderId === first.id).noticeStatus, 'sent');
+    const notice = await tx.cfaDeliveryNotice.findUniqueOrThrow({ where: { uid: first.uid } });
+    assert.equal(notice.status, 'sent');
+    assert.equal(notice.attempts, 1);
+    assert.equal(notice.lastHttp, 200);
+    assert.equal(notice.nextAttemptAt, null);
     await update({ status: 'REFUSEE' });
     assert.equal((await purchase(first)).eligible, false);
     await update({ status: 'LIVREE' });
     assert.deepEqual(await purchase(first), accepted);
+    assert.equal(await enqueue(first), false);
+    assert.equal(await run(first), 'skipped');
+    assert.equal(transfers, 1);
+    // Une correction avant la transmission, ou avant une reprise, doit empêcher l'achat.
+    assert.equal(await enqueue(untracked), true);
+    await tx.order.update({ where: { id: untracked.id }, data: { status: 'REFUSEE' } });
+    assert.equal(await run(untracked), 'ineligible');
+    await tx.order.update({ where: { id: untracked.id }, data: { status: 'LIVREE' } });
+    assert.equal(await enqueue(untracked), true);
+    assert.equal(await run(untracked, async () => { throw new Error('Réseau indisponible'); }), 'retry');
+    assert.equal(await run(untracked), 'skipped');
+    const retryAt = new Date(+until + 30000);
     await tx.metaPixel.update({ where: { id: configured.id }, data: { observe: false } });
+    assert.equal(await dispatchCfaDelivery(tx, untracked.uid, { clock: () => retryAt, post }), 'ineligible');
+    assert.equal(transfers, 1);
     assert.equal((await purchase(first)).eligible, false);
     throw rollback;
   }, { timeout: 30000 }), error => error === rollback);

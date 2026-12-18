@@ -23,7 +23,10 @@ test('le statut actuel seul confirme le paiement, aucune lecture de montant, de 
       },
       select: {
         id: true, deliveredAt: true,
-        attribution: { select: { uid: true, ref: true, metaClick: true, adId: true } },
+        attribution: { select: {
+          uid: true, ref: true, metaClick: true, adId: true,
+          notice: { select: { status: true } },
+        } },
       },
       orderBy: [{ deliveredAt: 'desc' }, { id: 'desc' }],
     });
@@ -61,4 +64,25 @@ test('bilan à la date de livraison, indépendant de la création et des dix der
   assert.equal(counts.recent.length, 10);
   assert.deepEqual(counts.recent[0], { orderId: 13, ref: 'CF-1', deliveredAt: period.until, adId: '12345' });
   assert.doesNotMatch(JSON.stringify(counts), /confidentiel|eventId|uid/);
+});
+
+test('les dix ventes récentes exposent uniquement le statut disponible, sans modifier l’historique', async () => {
+  const states = ['pending', 'sending', 'retry', 'sent', 'ignored', 'rejected', 'uncertain', 'ineligible', 'failed', null];
+  const db = { order: { findMany: async () => states.map((status, index) => ({
+    id: index + 1, deliveredAt: period.until,
+    attribution: {
+      uid: 'privé-' + index, ref: 'CF-' + index, adId: null, metaClick: false,
+      notice: status ? { status, claimId: 'privé', attempts: 3, lastHttp: 200 } : null
+    }
+  })) } };
+  const sales = await listCfaPaidDeliveries(db, pixel, period);
+  const result = summarizeCfaPaidDeliveries(sales);
+  assert.equal(result.total, 10);
+  assert.equal(result.recent.length, 10);
+  for (const rows of [sales, result.recent]) {
+    assert.deepEqual(rows.slice(0, 9).map(row => row.noticeStatus), states.slice(0, 9));
+    assert.equal(Object.hasOwn(rows[9], 'noticeStatus'), false);
+    assert.doesNotMatch(JSON.stringify(rows), /claimId|attempts|lastHttp/);
+  }
+  assert.doesNotMatch(JSON.stringify(result), /privé/);
 });

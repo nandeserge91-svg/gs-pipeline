@@ -15,7 +15,7 @@ type Origin = {
 };
 type PaidDeliveries = {
   total: number; withAd: number; withClick: number; undated: number;
-  recent: { orderId: number; ref: string; deliveredAt: string; adId: string | null }[];
+  recent: { orderId: number; ref: string; deliveredAt: string; adId: string | null; noticeStatus?: string }[];
 };
 type Origins = { linked: number; clicks: number; withAd: number; unknown: number; recent: Origin[]; paid?: PaidDeliveries };
 type Settings = {
@@ -41,6 +41,25 @@ const deliveryDate = new Intl.DateTimeFormat('fr-FR', {
   timeZone: 'Africa/Abidjan', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
 });
 
+const noticeLabels: Record<string, string> = {
+  pending: 'En attente d’envoi au site',
+  sending: 'Envoi au site en cours',
+  retry: 'Nouvelle tentative d’envoi prévue',
+  sent: 'Reçu par Meta · Attribution à une publicité non garantie',
+  ignored: 'Envoi ignoré par le site',
+  rejected: 'Envoi refusé par le site',
+  uncertain: 'Réception par Meta incertaine · À vérifier',
+  ineligible: 'Vente non éligible à l’envoi',
+  failed: 'Échec de l’envoi · À vérifier',
+};
+
+function NoticeStatus({ status }: { status: string }) {
+  const color = status === 'sent' ? 'font-semibold text-emerald-800' :
+    ['rejected', 'uncertain', 'failed'].includes(status) ? 'font-semibold text-amber-900' : 'text-slate-700';
+  const label = noticeLabels[status];
+  return <p className={'mt-0.5 ' + color}>{typeof label === 'string' ? label : 'État de l’envoi à vérifier'}</p>;
+}
+
 function PaidDeliverySummary({ paid }: { paid: PaidDeliveries }) {
   return <section className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-950">
     <h4 className="flex flex-wrap items-center gap-x-2 font-semibold">
@@ -64,7 +83,10 @@ function PaidDeliverySummary({ paid }: { paid: PaidDeliveries }) {
             <b>N° {r.orderId}</b> · <time dateTime={r.deliveredAt}>{deliveryDate.format(new Date(r.deliveredAt))}</time>
             <span className="block break-all">{r.ref}</span>
           </div>
-          <div className="break-all">{r.adId ? 'Annonce ' + r.adId : 'Annonce non identifiée'}</div>
+          <div>
+            <span className="break-all">{r.adId ? 'Annonce ' + r.adId : 'Annonce non identifiée'}</span>
+            {r.noticeStatus && <NoticeStatus status={r.noticeStatus} />}
+          </div>
         </li>)}
       </ul>
     </details>}
@@ -221,7 +243,7 @@ function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: S
               <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700" disabled={!draft.productIds.length}
                 checked={draft.observe} onChange={e => setDraft({ ...draft, observe: e.target.checked })} />
               <span><strong>Observer les livraisons dans AFGestion</strong>
-                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours. Pour Comble-Fente Auto, le site peut aussi vérifier les ventes encaissées. Désactiver cette option suspend cette vérification.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours. Pour Comble-Fente Auto uniquement, cette option déclenche aussi l’envoi via le site dès la validation « Livrée », sans contrôle périodique.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
               </span>
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
@@ -274,9 +296,8 @@ export default function MetaSettings() {
         <Lock size={18} className="mt-0.5 shrink-0 text-blue-700" />
         <div className="min-w-0"><h2 className="font-semibold">Paiement à la livraison · Comble-Fente Auto</h2>
           {data.includeValue && data.eventName === 'Purchase' ? <>
-            <p className="mt-1 leading-5">Une fois ce suivi activé sur le site, chaque nouvelle commande déclenche <strong>Lead</strong> sans montant.
-              Pour une commande locale passée au statut « Livrée », le site peut envoyer <strong>Purchase</strong> avec le montant de la commande en FCFA (XOF).</p>
-            <p className="mt-1 leading-5">AFGestion confirme la livraison au site. Les totaux ci-dessous indiquent les ventes enregistrées dans AFGestion et ne confirment pas la réception des événements par Meta.</p>
+            <p className="mt-1 leading-5">Sur Comble-Fente Auto uniquement, le site envoie <strong>Lead sans montant</strong> à la commande.</p>
+            <p className="mt-1 leading-5">Dès la validation « Livrée » d’une commande locale liée au suivi actif, AFGestion prévient le site sans attendre de contrôle périodique. Le site envoie alors à Meta <strong>Purchase avec le montant de la commande en FCFA</strong> (XOF).</p>
           </> : <p className="mt-1 leading-5">Le suivi des livraisons reste local. AFGestion n’envoie aucun événement directement à Meta.</p>}
         </div>
       </section>
