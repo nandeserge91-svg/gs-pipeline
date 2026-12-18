@@ -99,6 +99,7 @@ model Order {
   // Informations marketing
   sourceCampagne  String?
   sourcePage      String?
+  attribution     OrderAttribution?
   
   // Statut et pipeline
   status          OrderStatus @default(NOUVELLE)
@@ -176,6 +177,26 @@ model Order {
   @@index([callerId])
   @@index([delivererId])
   @@index([status, marketingCancelledAt])
+}
+
+// L'UID de la boutique empêche la réimportation, même après suppression
+// de la commande. Ces données ne font pas partie des champs publics d'Order.
+model OrderAttribution {
+  uid        String   @id @db.Uuid
+  orderId    Int?     @unique
+  order      Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  ref        String
+  tunnelUrl  String
+  source     String?
+  medium     String?
+  metaClick  Boolean
+  campaignId String?
+  adsetId    String?
+  adId       String?
+  createdAt  DateTime @default(now())
+
+  @@index([tunnelUrl, createdAt])
+  @@map("order_attributions")
 }
 
 // Historique des changements de statut

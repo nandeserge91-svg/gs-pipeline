@@ -8,14 +8,63 @@ import { api } from '../../lib/api';
 type Product = { id: number; code: string; nom: string; actif: boolean };
 type Pixel = { id: number; name: string; pixelId: string; tunnelUrls: string[]; productIds: number[]; observe: boolean };
 type Totals = { total: number; delivered: number; cancelled: number; ongoing: number };
+type Origin = {
+  order: { id: number; status: string };
+  ref: string; source: string | null; medium: string | null; metaClick: boolean;
+  campaignId: string | null; adsetId: string | null; adId: string | null;
+};
+type Origins = { linked: number; clicks: number; withAd: number; unknown: number; recent: Origin[] };
 type Settings = {
   pixels: Pixel[];
   products: Product[];
   eventName: string;
   transmission: false;
   includeValue: false;
-  observation: { counts: Record<number, Totals>; since: string; until: string };
+  observation: { counts: Record<number, Totals>; origins?: Record<number, Origins>; since: string; until: string };
 };
+
+const sources: Record<string, string> = {
+  facebook: 'Facebook', instagram: 'Instagram', audience_network: 'Audience Network', messenger: 'Messenger',
+  meta: 'Meta', google: 'Google', tiktok: 'TikTok', whatsapp: 'WhatsApp',
+};
+const statuses: Record<string, string> = {
+  NOUVELLE: 'Nouvelle', A_APPELER: 'À appeler', VALIDEE: 'Validée', ANNULEE: 'Annulée',
+  INJOIGNABLE: 'Injoignable', ASSIGNEE: 'Assignée', LIVREE: 'Livrée', REFUSEE: 'Refusée',
+  ANNULEE_LIVRAISON: 'Annulée en livraison', RETOURNE: 'Retournée',
+};
+
+function TunnelOrigins({ data }: { data: Origins }) {
+  return <section className="mx-4 mb-4 rounded-xl border border-blue-100 bg-blue-50/40 px-3 py-3 text-xs text-slate-700 sm:mx-5">
+    <h3 className="font-semibold text-slate-900">Comble-Fente Auto · Origine des commandes locales sur 7 jours</h3>
+    {data.linked === 0 ? <p className="mt-2">Aucune commande reliée à ce tunnel sur cette période.</p> : <>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+        <span><b>{data.linked}</b> reliées au tunnel</span>
+        <span><b>{data.clicks}</b> avec un identifiant de clic Meta</span>
+        <span><b>{data.withAd}</b> avec un identifiant d’annonce</span>
+        <span><b>{data.unknown}</b> d’origine inconnue</span>
+      </div>
+      <p className="mt-2 leading-5 text-slate-600">Les indications viennent du lien ouvert par le client. Une même commande peut avoir un clic et une annonce. Meta n’a pas confirmé l’attribution.</p>
+      <details className="mt-2">
+        <summary className="cursor-pointer py-1 font-semibold text-blue-800">Dernières commandes reliées ({data.recent.length})</summary>
+        <ul className="mt-1 divide-y divide-blue-100">
+          {data.recent.map(r => <li key={r.order.id} className="grid gap-1 py-2 leading-5 sm:grid-cols-2">
+            <div>
+              <div className="font-medium text-slate-900">N° {r.order.id} · {statuses[r.order.status] ?? r.order.status}</div>
+              <div className="break-all text-slate-500">{r.ref}</div>
+              <div>{r.source ? sources[r.source] ?? r.source : r.metaClick ? 'Meta' : 'Source inconnue'}
+                {r.medium && ' · ' + r.medium}{r.metaClick && ' · Clic Meta détecté'}</div>
+            </div>
+            <div className="min-w-0 break-words tabular-nums">
+              <div>Campagne <span className="break-all">{r.campaignId ?? '—'}</span></div>
+              <div>Ensemble <span className="break-all">{r.adsetId ?? '—'}</span></div>
+              <div>Annonce <span className="break-all">{r.adId ?? '—'}</span></div>
+            </div>
+          </li>)}
+        </ul>
+      </details>
+    </>}
+  </section>;
+}
 
 const key = ['meta-settings'];
 const empty: Pixel = { id: 0, name: '', pixelId: '', tunnelUrls: [''], productIds: [], observe: false };
@@ -211,7 +260,9 @@ export default function MetaSettings() {
           {visible.map(p => {
             const totals = data.observation.counts[p.id];
             const attached = linked(p);
-            return <button key={p.id} onClick={() => setEditing(p)} type="button" aria-label={'Configurer ' + p.name}
+            const origins = data.observation.origins?.[p.id];
+            return <div key={p.id}>
+              <button onClick={() => setEditing(p)} type="button" aria-label={'Configurer ' + p.name}
               className="grid w-full grid-cols-[1fr_auto] items-center gap-2 px-4 py-4 text-left text-sm hover:bg-slate-50 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:gap-x-5">
               <span className="min-w-0">
                 <strong className="block break-words">{p.name}</strong>
@@ -229,7 +280,9 @@ export default function MetaSettings() {
                 <span><b>{totals.total}</b> commandes</span><span><b>{totals.delivered}</b> livrées</span>
                 <span><b>{totals.cancelled}</b> annulées, refusées ou retournées</span><span><b>{totals.ongoing}</b> en cours</span>
               </span>}
-            </button>;
+              </button>
+              {origins && <TunnelOrigins data={origins} />}
+            </div>;
           })}
           {!visible.length && <p className="p-8 text-center text-sm text-slate-600">{!count ? 'Ajoute ton premier pixel pour associer tes produits.' : 'Aucun pixel ne correspond à la recherche.'}</p>}
         </div>

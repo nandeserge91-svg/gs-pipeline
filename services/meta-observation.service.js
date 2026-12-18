@@ -1,3 +1,5 @@
+import { CFA_TUNNEL } from './cfa-signature.service.js';
+
 // Comptage local des commandes créées dans les sept derniers jours, toutes sources confondues.
 // Aucun montant ni renseignement sur les clients n'est lu. LIVREE ne prouve pas l'encaissement.
 const closedWithoutDelivery = new Set(['ANNULEE', 'REFUSEE', 'ANNULEE_LIVRAISON', 'RETOURNE']);
@@ -29,5 +31,30 @@ export async function getMetaObservation(db, pixels, now = new Date()) {
       else totals.ongoing += _count._all;
     }
   }
-  return { since, until: now, counts };
+  // Une source par défaut sur la commande ne renseigne ni le tunnel ni le clic.
+  const origins = {};
+  const pilot = pixels.find(p => p.observe && p.productIds.length && p.tunnelUrls?.includes(CFA_TUNNEL));
+  if (pilot) {
+    const rows = await db.orderAttribution.findMany({
+      where: {
+        tunnelUrl: CFA_TUNNEL,
+        order: { is: {
+          productId: { in: pilot.productIds }, deliveryType: 'LOCAL', createdAt: { gte: since, lte: now },
+        } },
+      },
+      select: {
+        ref: true, source: true, medium: true, metaClick: true, campaignId: true, adsetId: true, adId: true,
+        order: { select: { id: true, status: true } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { orderId: 'desc' }],
+    });
+    origins[pilot.id] = {
+      linked: rows.length,
+      clicks: rows.filter(row => row.metaClick).length,
+      withAd: rows.filter(row => row.adId).length,
+      unknown: rows.filter(row => !row.source && !row.metaClick && !row.adId && !row.adsetId && !row.campaignId).length,
+      recent: rows.slice(0, 10),
+    };
+  }
+  return { since, until: now, counts, origins };
 }

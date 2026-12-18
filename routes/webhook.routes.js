@@ -9,6 +9,7 @@ import {
   RETARGETING_DISCOUNT_AMOUNT,
 } from '../utils/campaign-source.util.js';
 import { sendSMS, smsTemplates } from '../services/sms.service.js';
+import { verifyCfaOrigin } from '../services/cfa-signature.service.js';
 // 💰 Prix total selon la quantité (prix1 / prix2 / prix3, puis prix3 − prix2 par unité au-delà de 3)
 import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
 // 💰 Montant envoyé par un tunnel de vente (« montant_total ») : il fait foi sur la fiche produit
@@ -269,13 +270,54 @@ router.get('/products', verifyApiKey, async (req, res) => {
   }
 });
 
-// POST /api/webhook/google-sheet - Réception depuis Google Apps Script (Bee Venom)
-router.post('/google-sheet', [
-  body('telephone').notEmpty().withMessage('telephone requis'),
-], async (req, res) => {
+// La commande et le marqueur unique sont créés dans la même transaction Prisma.
+// Si deux requêtes se croisent, la perdante est annulée avant toute notification.
+async function createSheetOrder(db, data, origin) {
+  const args = { data, include: { product: true } };
+  if (!origin) return db.order.create(args);
+
+  const marker = { where: { uid: origin.uid }, select: { uid: true } };
+  if (await db.orderAttribution.findUnique(marker)) return null;
   try {
-    // Validation des données
+    return await db.order.create({
+      data: { ...data, attribution: { create: origin } },
+      select: { id: true, orderReference: true, clientNom: true, clientTelephone: true, produitNom: true }
+    });
+  } catch (error) {
+    if (error.code === 'P2002' && await db.orderAttribution.findUnique(marker)) return null;
+    throw error;
+  }
+}
+
+// Les dépendances sont fixées au montage du routeur, jamais par l'appelant HTTP.
+export function googleSheetHandlers({
+  verifyOrigin = verifyCfaOrigin, db = prisma, sendMessage = sendSMS, templates = smsTemplates
+} = {}) {
+  return [
+    body('telephone').notEmpty().withMessage('telephone requis'),
+    (req, res) => receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, templates })
+  ];
+}
+
+// POST /api/webhook/google-sheet - Réception depuis Google Apps Script
+async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, templates }) {
+  const pilot = Object.hasOwn(req.body ?? {}, 'cfa_origin');
+  const log = pilot ? () => {} : console.log;
+  let origin = null;
+  try {
     const errors = validationResult(req);
+    if (pilot) {
+      const invalid = () => res.status(400).json({ success: false, error: 'Données invalides' });
+      if (!errors.isEmpty() || typeof req.body.cfa_origin !== 'string' || req.body.tag !== 'Comble_fente') {
+        return invalid();
+      }
+      try {
+        origin = verifyOrigin(req.body);
+      } catch {
+        return invalid();
+      }
+      if (!origin || origin.ref !== req.body.order_id) return invalid();
+    }
     if (!errors.isEmpty()) {
       return res.status(400).json({ 
         success: false,
@@ -295,7 +337,7 @@ router.post('/google-sheet', [
       montant_total  // 🆕 Total de la commande en FCFA, envoyé par le tunnel de vente (optionnel)
     } = req.body;
 
-    console.log('📥 Commande reçue depuis Google Sheet:', {
+    log('📥 Commande reçue depuis Google Sheet:', {
       nom,
       telephone,
       ville,
@@ -324,8 +366,8 @@ router.post('/google-sheet', [
       sourceAttribution = parseTaggedProductSource(cleanedSearchTerm);
       cleanedSearchTerm = sourceAttribution.productKey;
       
-      console.log('📥 Tag reçu:', searchTerm);
-      console.log('🧹 Tag nettoyé:', cleanedSearchTerm);
+      log('📥 Tag reçu:', searchTerm);
+      log('🧹 Tag nettoyé:', cleanedSearchTerm);
     }
 
     // Chercher un produit correspondant à l'offre
@@ -333,10 +375,10 @@ router.post('/google-sheet', [
     let product = null;
     
     if (cleanedSearchTerm) {
-      console.log('🔍 Recherche produit avec terme:', cleanedSearchTerm);
+      log('🔍 Recherche produit avec terme:', cleanedSearchTerm);
       
       // 🆕 Essayer de trouver par code (case-insensitive pour plus de flexibilité)
-      product = await prisma.product.findFirst({
+      product = await db.product.findFirst({
         where: { 
           code: {
             equals: cleanedSearchTerm,
@@ -346,13 +388,13 @@ router.post('/google-sheet', [
       });
       
       if (product) {
-        console.log('✅ Produit trouvé par code:', product.code, '|', product.nom, '| ID:', product.id);
+        log('✅ Produit trouvé par code:', product.code, '|', product.nom, '| ID:', product.id);
       }
       
       // Si pas trouvé, chercher par nom (contient)
       if (!product) {
-        console.log('⚠️ Pas trouvé par code, recherche par nom...');
-        product = await prisma.product.findFirst({
+        log('⚠️ Pas trouvé par code, recherche par nom...');
+        product = await db.product.findFirst({
           where: { 
             nom: {
               contains: cleanedSearchTerm,
@@ -362,16 +404,16 @@ router.post('/google-sheet', [
         });
         
         if (product) {
-          console.log('✅ Produit trouvé par nom:', product.code, '|', product.nom, '| ID:', product.id);
+          log('✅ Produit trouvé par nom:', product.code, '|', product.nom, '| ID:', product.id);
         } else {
-          console.log('❌ PRODUIT NON TROUVÉ pour:', cleanedSearchTerm);
-          console.log('💡 Vérifiez que le produit existe dans la base de données');
-          console.log('   Tag original:', searchTerm);
-          console.log('   Tag nettoyé:', cleanedSearchTerm);
+          log('❌ PRODUIT NON TROUVÉ pour:', cleanedSearchTerm);
+          log('💡 Vérifiez que le produit existe dans la base de données');
+          log('   Tag original:', searchTerm);
+          log('   Tag nettoyé:', cleanedSearchTerm);
         }
       }
     } else {
-      console.log('⚠️ Aucun tag ou offre fourni');
+      log('⚠️ Aucun tag ou offre fourni');
     }
     
     // Quantité (par défaut 1 si non spécifiée)
@@ -386,7 +428,7 @@ router.post('/google-sheet', [
     // Sans montant utilisable, la fiche produit décide, comme avant.
     const montantTunnel = lireMontantTunnel(montant_total);
     if (montantTunnel === null && montant_total !== undefined && montant_total !== null && String(montant_total).trim() !== '') {
-      console.log('⚠️ montant_total inutilisable, prix de la fiche produit utilisé:', montant_total);
+      log('⚠️ montant_total inutilisable, prix de la fiche produit utilisé:', montant_total);
     }
     const montantCommande = montantTunnel !== null ? montantTunnel : (product ? discountedAmount : 0);
 
@@ -403,7 +445,7 @@ router.post('/google-sheet', [
     };
 
     if (product) {
-      console.log('💰 Calcul prix Google Sheet:', {
+      log('💰 Calcul prix Google Sheet:', {
         quantité: orderQuantity,
         prix1: product.prix1,
         prix2: product.prix2,
@@ -415,40 +457,27 @@ router.post('/google-sheet', [
         montantTotal: productData.montant
       });
     } else if (montantTunnel !== null) {
-      console.log('💰 Produit introuvable, montant du tunnel utilisé:', montantTunnel);
+      log('💰 Produit introuvable, montant du tunnel utilisé:', montantTunnel);
     }
 
     // Nettoyer le numéro de téléphone (ajouter +, enlever espaces)
     const cleanedPhone = cleanPhoneNumber(telephone);
-    console.log(`📞 Numéro nettoyé Google Sheet: ${telephone} → ${cleanedPhone}`);
+    log(`📞 Numéro nettoyé Google Sheet: ${telephone} → ${cleanedPhone}`);
 
     // Créer la commande avec statut NOUVELLE (apparaîtra dans "À appeler")
-    const order = await prisma.order.create({
-      data: {
-        // Informations client (seul le contact est obligatoire)
-        clientNom: (nom && nom.trim()) ? nom.trim() : 'À renseigner',
-        clientTelephone: cleanedPhone,
-        clientVille: (ville && ville.trim()) ? ville.trim() : 'À renseigner',
-        clientCommune: null,
-        clientAdresse: null,
-        
-        // Informations produit
-        ...productData,
-        
-        // Source
-        sourceCampagne: sourceAttribution.campaignSource || 'Google Sheet - Bee Venom',
-        sourcePage: tag || offre || null,
-        
-        // 🆕 Notes (taille, code, etc.)
-        noteGestionnaire: notes || null,
-        
-        // Statut initial = NOUVELLE (pour "À appeler")
-        status: 'NOUVELLE'
-      },
-      include: {
-        product: true
-      }
-    });
+    const order = await createSheetOrder(db, {
+      clientNom: (nom && nom.trim()) ? nom.trim() : 'À renseigner',
+      clientTelephone: cleanedPhone,
+      clientVille: (ville && ville.trim()) ? ville.trim() : 'À renseigner',
+      clientCommune: null,
+      clientAdresse: null,
+      ...productData,
+      sourceCampagne: sourceAttribution.campaignSource || 'Google Sheet - Bee Venom',
+      sourcePage: tag || offre || null,
+      noteGestionnaire: notes || null,
+      status: 'NOUVELLE'
+    }, origin);
+    if (!order) return res.json({ success: true, cfa_uid: origin.uid, duplicate: true });
 
     // Envoi SMS de confirmation (non bloquant)
     const smsEnabled = process.env.SMS_ENABLED === 'true';
@@ -456,20 +485,22 @@ router.post('/google-sheet', [
     
     if (smsEnabled && smsOrderCreatedEnabled) {
       try {
-        const message = await smsTemplates.orderCreated(order.clientNom, order.orderReference, order.produitNom);
-        const smsResult = await sendSMS(order.clientTelephone, message, {
+        const message = await templates.orderCreated(order.clientNom, order.orderReference, order.produitNom);
+        const smsResult = await sendMessage(order.clientTelephone, message, {
           orderId: order.id,
           type: 'ORDER_CREATED'
         });
         if (smsResult.success) {
-          console.log(`✅ SMS ORDER_CREATED envoyé pour commande ${order.orderReference} (Google Sheet webhook)`);
-        } else {
+          log(`✅ SMS ORDER_CREATED envoyé pour commande ${order.orderReference} (Google Sheet webhook)`);
+        } else if (!pilot) {
           console.error(`⚠️ Échec SMS ORDER_CREATED pour commande ${order.orderReference} (Google Sheet webhook): ${smsResult.error}`);
         }
       } catch (smsError) {
-        console.error('⚠️ Erreur envoi SMS Google Sheet webhook (non bloquante):', smsError.message);
+        if (!pilot) console.error('⚠️ Erreur envoi SMS Google Sheet webhook (non bloquante):', smsError.message);
       }
     }
+
+    if (pilot) return res.json({ success: true, cfa_uid: origin.uid, duplicate: false });
 
     console.log('✅ Commande créée depuis Google Sheet:', {
       orderId: order.id,
@@ -487,6 +518,7 @@ router.post('/google-sheet', [
     });
 
   } catch (error) {
+    if (pilot) return res.status(500).json({ success: false, error: 'Erreur serveur' });
     console.error('❌ Erreur création commande depuis Google Sheet:', error);
     res.status(500).json({ 
       success: false,
@@ -494,7 +526,9 @@ router.post('/google-sheet', [
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
   }
-});
+}
+
+router.post('/google-sheet', googleSheetHandlers());
 
 export default router;
 
