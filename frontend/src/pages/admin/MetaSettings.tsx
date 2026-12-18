@@ -1,0 +1,240 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAxiosError } from 'axios';
+import { AlertCircle, Check, ChevronRight, Eye, Lock, Plus, Radio, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import toast from 'react-hot-toast';
+import { api } from '../../lib/api';
+
+type Product = { id: number; code: string; nom: string; actif: boolean };
+type Pixel = { id: number; name: string; pixelId: string; tunnelUrls: string[]; productIds: number[]; observe: boolean };
+type Totals = { total: number; delivered: number; cancelled: number; ongoing: number };
+type Settings = {
+  pixels: Pixel[];
+  products: Product[];
+  eventName: string;
+  transmission: false;
+  includeValue: false;
+  observation: { counts: Record<number, Totals>; since: string; until: string };
+};
+
+const key = ['meta-settings'];
+const empty: Pixel = { id: 0, name: '', pixelId: '', tunnelUrls: [''], productIds: [], observe: false };
+const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50';
+const secondary = 'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
+const input = 'w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500';
+const normalize = (v: string) => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const searchProduct = (p: Product) => p.code + ' ' + p.nom;
+const errorText = (e: unknown) => isAxiosError(e) && typeof e.response?.data?.error === 'string'
+  ? e.response.data.error : 'Impossible de joindre AFGestion. Réessaie dans un instant.';
+
+function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: Settings; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [draft, setDraft] = useState(initial.tunnelUrls.length ? initial : { ...initial, tunnelUrls: [''] });
+  const [search, setSearch] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const client = useQueryClient();
+  useEffect(() => {
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  const change = useMutation({
+    mutationFn: async (remove: boolean) => {
+      const path = '/meta-settings/pixels';
+      const { id, name, pixelId, tunnelUrls, productIds, observe } = draft;
+      const payload = { name: name.trim(), pixelId: pixelId.trim(), tunnelUrls: tunnelUrls.map(url => url.trim()), productIds, observe };
+      if (remove) return api.delete(path + '/' + id);
+      if (id) return api.put(path + '/' + id, payload);
+      return api.post(path, payload);
+    },
+    onSuccess: async (_, remove) => {
+      await client.invalidateQueries({ queryKey: key });
+      toast.success(remove ? 'Configuration supprimée dans AFGestion.' : 'Configuration enregistrée dans AFGestion.');
+      close();
+    },
+  });
+  const assigned = new Map<number, string>();
+  for (const p of settings.pixels) {
+    if (p.id !== draft.id) for (const id of p.productIds) assigned.set(id, p.name);
+  }
+  const list = settings.products.filter(p => normalize(searchProduct(p)).includes(normalize(search)));
+  const toggle = (id: number, selected: boolean) => {
+    const productIds = selected ? [...draft.productIds, id] : draft.productIds.filter(item => item !== id);
+    setDraft({ ...draft, productIds, observe: draft.observe && productIds.length > 0 });
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!change.isPending && !confirmDelete) change.mutate(false);
+  };
+  return (
+    <dialog ref={dialog} aria-labelledby="meta-title" onCancel={e => {e.preventDefault(); if (!change.isPending) close();}}
+      className="m-auto max-h-[92dvh] w-[94vw] max-w-xl overflow-y-auto rounded-2xl bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/50">
+      <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
+        <h2 id="meta-title" className="text-lg font-bold">{confirmDelete ? 'Retirer ce pixel d’AFGestion ?' : draft.id ? 'Configurer le pixel' : 'Ajouter un pixel'}</h2>
+        <button type="button" disabled={change.isPending} onClick={close} aria-label="Fermer" className="rounded-lg p-2 hover:bg-slate-100"><X size={19} /></button>
+      </div>
+      {change.isError && <p role="alert" className="sticky top-0 z-10 mx-5 mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{errorText(change.error)}</p>}
+      {confirmDelete ? (
+        <div className="space-y-5 p-5 text-sm">
+          <p>Les associations de <strong>{initial.name}</strong> seront retirées. Le pixel sur Meta, les produits et les commandes resteront intacts.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" disabled={change.isPending} className={secondary} onClick={() => {change.reset(); setConfirmDelete(false);}}>Annuler</button>
+            <button type="button" disabled={change.isPending} className={primary + ' !bg-rose-700'} onClick={() => change.mutate(true)}>Retirer</button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={submit}>
+          <fieldset disabled={change.isPending} className="min-w-0 space-y-4 p-5 text-sm">
+            <label className="block font-semibold">Nom du pixel
+              <input required maxLength={100} className={input + ' mt-1.5 font-normal'} value={draft.name} placeholder="Ex. PhotoGray"
+                onChange={e => setDraft({ ...draft, name: e.target.value })} />
+            </label>
+            <label className="block font-semibold">Identifiant du pixel Meta
+              <input required type="text" inputMode="numeric" pattern="[1-9][0-9]{4,24}" maxLength={25} title="5 à 25 chiffres, sans zéro au début"
+                className={input + ' mt-1.5 font-mono font-normal'} value={draft.pixelId} autoComplete="off"
+                onChange={e => setDraft({ ...draft, pixelId: e.target.value.trim() })} />
+              <span className="mt-1 block text-xs font-normal text-slate-500">Utilise l’identifiant numérique public. Ne colle aucun jeton d’accès ici.</span>
+            </label>
+            <fieldset className="min-w-0">
+              <legend className="font-semibold">Pages de vente</legend>
+              {draft.tunnelUrls.map((url, index) => <div key={index} className="mt-1.5 flex gap-2">
+                <input type="url" aria-label={'Adresse du tunnel ' + (index + 1)} className={input} value={url}
+                  placeholder="https://africastoresh.site/mon-produit/" required maxLength={500}
+                  onChange={e => setDraft({ ...draft, tunnelUrls: draft.tunnelUrls.map((item, i) => index === i ? e.target.value : item) })} />
+                {draft.tunnelUrls.length > 1 && <button type="button" className={secondary} aria-label={'Retirer le tunnel ' + (index + 1)}
+                  onClick={() => setDraft({ ...draft, tunnelUrls: draft.tunnelUrls.filter((_, i) => i !== index) })}><X size={14} /></button>}
+              </div>)}
+              <p className="mt-1 text-xs text-slate-500">Adresse HTTPS sans paramètres publicitaires. L’ajout ici ne modifie pas la boutique.</p>
+              <button type="button" className="mt-2 inline-flex items-center gap-1 text-sm font-semibold text-blue-700"
+                onClick={() => setDraft({ ...draft, tunnelUrls: [...draft.tunnelUrls, ''] })}><Plus size={15} />Ajouter un tunnel à ce pixel</button>
+            </fieldset>
+            <div>
+              <label className="block font-semibold" htmlFor="meta-product-filter">Produits associés ({draft.productIds.length})</label>
+              <input id="meta-product-filter" type="search" className={input + ' my-2'} placeholder="Rechercher un produit ou un code"
+                value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault(); }} />
+              <div className="max-h-44 divide-y overflow-y-auto rounded-xl border">
+                {list.length === 0 && <p className="p-3 text-slate-500">Aucun produit trouvé.</p>}
+                {list.map(p => {
+                  const checked = draft.productIds.includes(p.id);
+                  const blocked = assigned.has(p.id) || (!p.actif && !checked);
+                  return <label key={p.id} className={'flex items-center gap-3 px-3 py-2 ' + (blocked ? 'text-slate-500' : 'cursor-pointer hover:bg-blue-50')}>
+                    <input type="checkbox" className="h-4 w-4 shrink-0 accent-blue-700" disabled={blocked} checked={checked}
+                      onChange={e => toggle(p.id, e.target.checked)} />
+                    <span className="min-w-0 break-words">{p.nom}
+                      <small className="block break-all text-slate-500">{p.code}{!p.actif && ' · Inactif'}{assigned.has(p.id) && ' · Déjà associé à ' + assigned.get(p.id)}</small>
+                    </span>
+                  </label>;
+                })}
+              </div>
+            </div>
+            <label className="flex items-start gap-3 rounded-xl bg-sky-50 p-3">
+              <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700" disabled={!draft.productIds.length}
+                checked={draft.observe} onChange={e => setDraft({ ...draft, observe: e.target.checked })} />
+              <span><strong>Observer les livraisons dans AFGestion</strong>
+                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours, toutes sources confondues. Aucun envoi à Meta.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
+              </span>
+            </label>
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+              {!!draft.id && <button type="button" className="mr-auto rounded-lg p-2 text-rose-700 hover:bg-rose-50" title="Retirer le pixel" aria-label="Retirer le pixel"
+                onClick={() => {change.reset(); setConfirmDelete(true);}}><Trash2 size={18} /></button>}
+              <button type="button" className={secondary} onClick={close}>Annuler</button>
+              <button type="submit" className={primary} disabled={!draft.name.trim()}><Check size={16} />{change.isPending ? 'Enregistrement…' : 'Enregistrer'}</button>
+            </div>
+          </fieldset>
+        </form>
+      )}
+    </dialog>
+  );
+}
+
+export default function MetaSettings() {
+  const [editing, setEditing] = useState<Pixel | null>(null);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('all');
+  const query = useQuery({
+    queryKey: key,
+    queryFn: async () => (await api.get<Settings>('/meta-settings')).data,
+    gcTime: 0,
+    retry: false,
+  });
+  const data = query.data;
+  if (query.isError) return <div role="alert" className="space-y-4 rounded-2xl bg-white p-6">
+    <h1 className="text-xl font-bold">Suivi Meta indisponible</h1><p>{errorText(query.error)}</p>
+    <button className={secondary} onClick={() => query.refetch()}>Réessayer</button>
+  </div>;
+  if (!data) return <p role="status" className="p-6 text-slate-600">Chargement des pixels…</p>;
+  const products = new Map(data.products.map(p => [p.id, p]));
+  const linked = (p: Pixel) => p.productIds.map(id => products.get(id)).filter((x): x is Product => !!x);
+  const visible = data.pixels.filter(p =>
+    (filter === 'all' || (filter === 'observe' ? p.observe : filter === 'missing' ? !p.productIds.length : !p.observe))
+    && normalize([p.name, p.pixelId, ...p.tunnelUrls, ...linked(p).map(searchProduct)].join(' ')).includes(normalize(search))
+  );
+  const observed = data.pixels.filter(p => p.observe).length;
+  const count = data.pixels.length;
+  return (
+    <div className="mx-auto max-w-6xl space-y-5 text-slate-900">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold tracking-tight sm:text-3xl"><Radio className="text-blue-700" size={28} /> Suivi Meta</h1>
+          <p className="mt-1.5 text-sm text-slate-600">Associe tes tunnels de vente, tes pixels et tes produits.</p>
+        </div>
+        <button onClick={() => setEditing(empty)} className={primary}><Plus size={18} />Ajouter un pixel</button>
+      </header>
+      <section className="flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
+        <Lock size={18} className="mt-0.5 shrink-0 text-blue-700" />
+        <div className="min-w-0"><h2 className="font-semibold">Envois vers Meta désactivés</h2>
+          <p className="mt-1 leading-5">Le suivi reste dans AFGestion. L’événement prévu <strong className="break-all">{data.eventName}</strong> ne contient aucun prix.
+            Les pixels déjà installés sur les boutiques restent inchangés.</p>
+        </div>
+      </section>
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
+          <div>
+            <h2 className="font-bold">Pixels enregistrés ({count})</h2>
+            <p className="mt-1 text-xs text-slate-500">{observed} en observation · {count - observed} en brouillon</p>
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <label className="relative min-w-0 flex-1">
+              <Search size={16} className="absolute left-3 top-3 text-slate-500" />
+              <input type="search" aria-label="Rechercher un pixel ou un produit" value={search} placeholder="Pixel ou produit" className={input + ' pl-9 sm:w-48'} onChange={e => setSearch(e.target.value)} />
+            </label>
+            <select aria-label="Filtrer les pixels" value={filter} onChange={e => setFilter(e.target.value)} className={input + ' !w-auto !px-2'}>
+              <option value="all">Tous</option><option value="observe">En observation</option><option value="draft">Brouillons</option><option value="missing">Sans produit</option>
+            </select>
+            <button type="button" className={secondary} onClick={() => query.refetch()} aria-label="Actualiser" disabled={query.isFetching}><RefreshCw size={16} className={query.isFetching ? 'animate-spin' : ''} /></button>
+          </div>
+        </div>
+        {observed > 0 && <p className="mx-4 mb-4 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />Commandes locales enregistrées sur les 7 derniers jours, toutes sources confondues. Une livraison seule ne confirme ni le paiement ni l’origine publicitaire.
+        </p>}
+        <div className="divide-y border-t">
+          {visible.map(p => {
+            const totals = data.observation.counts[p.id];
+            const attached = linked(p);
+            return <button key={p.id} onClick={() => setEditing(p)} type="button" aria-label={'Configurer ' + p.name}
+              className="grid w-full grid-cols-[1fr_auto] items-center gap-2 px-4 py-4 text-left text-sm hover:bg-slate-50 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:gap-x-5">
+              <span className="min-w-0">
+                <strong className="block break-words">{p.name}</strong>
+                <span className="mt-0.5 block break-all text-xs tabular-nums text-slate-500">Pixel {p.pixelId}</span>
+                {p.tunnelUrls.map(url => <span key={url} className="mt-1 block break-all text-xs text-blue-700">{url.replace(/^https:\/\//, '')}</span>)}
+              </span>
+              <span className="col-start-1 row-start-2 min-w-0 break-words text-xs text-slate-600 md:col-auto md:row-auto md:text-sm">
+                {attached.length ? attached.map(a => <span key={a.id} className="block">{a.nom}{!a.actif && ' (inactif)'}<small className="block break-all text-slate-500">{a.code}</small></span>) : <span className="text-amber-800">Produit à associer</span>}
+              </span>
+              <span className={'inline-flex w-fit items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ' + (p.observe ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600')}>
+                {p.observe && <Eye size={14} />}{p.observe ? 'Observation' : 'Brouillon'}
+              </span>
+              <ChevronRight size={17} className="hidden text-slate-400 md:block" />
+              {totals && <span className="col-span-full flex flex-wrap gap-x-4 gap-y-1 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <span><b>{totals.total}</b> commandes</span><span><b>{totals.delivered}</b> livrées</span>
+                <span><b>{totals.cancelled}</b> annulées, refusées ou retournées</span><span><b>{totals.ongoing}</b> en cours</span>
+              </span>}
+            </button>;
+          })}
+          {!visible.length && <p className="p-8 text-center text-sm text-slate-600">{!count ? 'Ajoute ton premier pixel pour associer tes produits.' : 'Aucun pixel ne correspond à la recherche.'}</p>}
+        </div>
+      </section>
+      {editing && <PixelDialog initial={editing} settings={data} close={() => setEditing(null)} />}
+    </div>
+  );
+}

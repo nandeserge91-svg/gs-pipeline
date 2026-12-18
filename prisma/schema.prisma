@@ -293,10 +293,46 @@ model Product {
   stockMovements StockMovement[]
   orders         Order[]          @relation("ProductOrders")
   whatsappKnowledge WhatsAppProductKnowledge?
+  metaPixelLink  MetaPixelProduct?
 
   @@map("products")
   @@index([code])
   @@index([actif])
+}
+
+// Réglages d'observation locale uniquement. Aucun jeton ni événement client.
+model MetaPixel {
+  id        Int                @id @default(autoincrement())
+  name      String             @db.VarChar(100)
+  pixelId   String             @unique @db.VarChar(25)
+  observe   Boolean            @default(false)
+  products  MetaPixelProduct[]
+  tunnels   MetaPixelTunnel[]
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@map("meta_pixels")
+}
+
+// Un produit ne peut être affecté qu'à un seul pixel, même en brouillon.
+model MetaPixelProduct {
+  productId   Int       @id
+  metaPixelId Int
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  metaPixel   MetaPixel @relation(fields: [metaPixelId], references: [id], onDelete: Cascade)
+
+  @@index([metaPixelId])
+  @@map("meta_pixel_products")
+}
+
+// L'adresse normalisée d'une page de vente désigne un seul pixel.
+model MetaPixelTunnel {
+  url         String    @id @db.VarChar(500)
+  metaPixelId Int
+  metaPixel   MetaPixel @relation(fields: [metaPixelId], references: [id], onDelete: Cascade)
+
+  @@index([metaPixelId])
+  @@map("meta_pixel_tunnels")
 }
 
 // Types de mouvements de stock

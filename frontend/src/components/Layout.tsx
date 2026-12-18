@@ -22,6 +22,7 @@ import {
   Bell,
   Calendar,
   Settings,
+  Radio,
   UserCheck
 } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
@@ -59,6 +60,7 @@ export default function Layout({ children }: LayoutProps) {
           { icon: Package, label: 'Stats par Produit', path: '/admin/product-stats' },
           { icon: DollarSign, label: 'Comptabilité', path: '/admin/accounting' },
           { icon: Settings, label: 'Paramètres SMS', path: '/admin/sms-settings' },
+          { icon: Radio, label: 'Suivi Meta', path: '/admin/meta-settings' },
         ];
       case 'GESTIONNAIRE':
         return [
