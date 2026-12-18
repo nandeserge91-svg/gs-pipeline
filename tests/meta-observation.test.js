@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { getMetaObservation } from '../services/meta-observation.service.js';
 import { CFA_TUNNEL } from '../services/cfa-signature.service.js';
 
+const noSales = { total: 0, withAd: 0, withClick: 0, undated: 0, recent: [] };
+
 test('aucune lecture de commandes sans produit observé', async () => {
   const result = await getMetaObservation({}, [{ id: 1, observe: false, productIds: [1] }]);
   assert.deepEqual(result.counts, {});
@@ -59,7 +61,7 @@ test('seules les origines du bon tunnel et de ses produits locaux sur sept jours
     order: { id: 12 - index, status: 'LIVREE' }
   }));
   const db = {
-    order: { groupBy: async () => [] },
+    order: { groupBy: async () => [], findMany: async () => [] },
     orderAttribution: { findMany: async query => {
       // Liste exhaustive des champs lus. Ni données client, ni prix, ni identifiant de clic.
       assert.deepEqual(query, {
@@ -87,18 +89,18 @@ test('seules les origines du bon tunnel et de ses produits locaux sur sept jours
   assert.deepEqual(result.since, since);
   assert.deepEqual(result.until, now);
   assert.deepEqual(result.origins, {
-    2: { linked: 12, clicks: 3, withAd: 3, unknown: 4, recent: rows.slice(0, 10) }
+    2: { linked: 12, clicks: 3, withAd: 3, unknown: 4, recent: rows.slice(0, 10), paid: noSales }
   });
 });
 
 test('le total par produit ne suffit pas à attribuer une commande historique au tunnel', async () => {
   const db = {
-    order: { groupBy: async () => [{ productId: 7, status: 'LIVREE', _count: { _all: 4 } }] },
+    order: { groupBy: async () => [{ productId: 7, status: 'LIVREE', _count: { _all: 4 } }], findMany: async () => [] },
     orderAttribution: { findMany: async () => [] }
   };
   const result = await getMetaObservation(db, [
     { id: 1, observe: true, productIds: [7], tunnelUrls: [CFA_TUNNEL] }
   ]);
   assert.equal(result.counts[1].delivered, 4);
-  assert.deepEqual(result.origins[1], { linked: 0, clicks: 0, withAd: 0, unknown: 0, recent: [] });
+  assert.deepEqual(result.origins[1], { linked: 0, clicks: 0, withAd: 0, unknown: 0, recent: [], paid: noSales });
 });

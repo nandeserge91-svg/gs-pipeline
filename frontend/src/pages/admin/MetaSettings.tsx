@@ -13,7 +13,11 @@ type Origin = {
   ref: string; source: string | null; medium: string | null; metaClick: boolean;
   campaignId: string | null; adsetId: string | null; adId: string | null;
 };
-type Origins = { linked: number; clicks: number; withAd: number; unknown: number; recent: Origin[] };
+type PaidDeliveries = {
+  total: number; withAd: number; withClick: number; undated: number;
+  recent: { orderId: number; ref: string; deliveredAt: string; adId: string | null }[];
+};
+type Origins = { linked: number; clicks: number; withAd: number; unknown: number; recent: Origin[]; paid?: PaidDeliveries };
 type Settings = {
   pixels: Pixel[];
   products: Product[];
@@ -33,12 +37,48 @@ const statuses: Record<string, string> = {
   ANNULEE_LIVRAISON: 'Annulée en livraison', RETOURNE: 'Retournée',
 };
 
+const deliveryDate = new Intl.DateTimeFormat('fr-FR', {
+  timeZone: 'Africa/Abidjan', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit',
+});
+
+function PaidDeliverySummary({ paid }: { paid: PaidDeliveries }) {
+  return <section className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-950">
+    <h4 className="flex flex-wrap items-center gap-x-2 font-semibold">
+      <span className="text-xl tabular-nums">{paid.total}</span>
+      {paid.total === 1 ? 'vente encaissée' : 'ventes encaissées'} sur les 7 derniers jours
+    </h4>
+    <p className="mt-1 leading-5">Le statut « Livrée » confirme le paiement du client. La date de livraison fait foi, même si la commande est plus ancienne. Une correction du statut met le total à jour.</p>
+    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+      <span><b>{paid.withClick}</b> avec un identifiant de clic Meta</span>
+      <span><b>{paid.withAd}</b> avec un identifiant d’annonce</span>
+    </div>
+    {paid.undated > 0 && <p className="mt-2 rounded-lg bg-amber-50 p-2 leading-5 text-amber-900">
+      {paid.undated === 1 ? '1 vente encaissée sans date de livraison est exclue' :
+        paid.undated + ' ventes encaissées sans date de livraison sont exclues'} du total de la semaine.
+    </p>}
+    {paid.recent.length > 0 && <details className="mt-2">
+      <summary className="cursor-pointer py-1 font-semibold">Dernières ventes encaissées ({paid.recent.length})</summary>
+      <ul className="divide-y divide-emerald-200">
+        {paid.recent.map(r => <li key={r.orderId} className="grid gap-x-2 py-2 leading-5 sm:grid-cols-2">
+          <div className="break-words">
+            <b>N° {r.orderId}</b> · <time dateTime={r.deliveredAt}>{deliveryDate.format(new Date(r.deliveredAt))}</time>
+            <span className="block break-all">{r.ref}</span>
+          </div>
+          <div className="break-all">{r.adId ? 'Annonce ' + r.adId : 'Annonce non identifiée'}</div>
+        </li>)}
+      </ul>
+    </details>}
+  </section>;
+}
+
 function TunnelOrigins({ data }: { data: Origins }) {
   return <section className="mx-4 mb-4 rounded-xl border border-blue-100 bg-blue-50/40 px-3 py-3 text-xs text-slate-700 sm:mx-5">
-    <h3 className="font-semibold text-slate-900">Comble-Fente Auto · Origine des commandes locales sur 7 jours</h3>
+    <h3 className="mb-2 text-sm font-semibold text-slate-900">Comble-Fente Auto · Livraisons locales du tunnel</h3>
+    {data.paid && <PaidDeliverySummary paid={data.paid} />}
+    <h4 className="font-semibold text-slate-900">Origine des commandes créées sur les 7 derniers jours</h4>
     {data.linked === 0 ? <p className="mt-2">Aucune commande reliée à ce tunnel sur cette période.</p> : <>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-        <span><b>{data.linked}</b> reliées au tunnel</span>
+        <span><b>{data.linked}</b> {data.linked === 1 ? 'commande reliée' : 'commandes reliées'} au tunnel</span>
         <span><b>{data.clicks}</b> avec un identifiant de clic Meta</span>
         <span><b>{data.withAd}</b> avec un identifiant d’annonce</span>
         <span><b>{data.unknown}</b> d’origine inconnue</span>
@@ -49,7 +89,8 @@ function TunnelOrigins({ data }: { data: Origins }) {
         <ul className="mt-1 divide-y divide-blue-100">
           {data.recent.map(r => <li key={r.order.id} className="grid gap-1 py-2 leading-5 sm:grid-cols-2">
             <div>
-              <div className="font-medium text-slate-900">N° {r.order.id} · {statuses[r.order.status] ?? r.order.status}</div>
+              <div className="font-medium text-slate-900">N° {r.order.id} · {data.paid && r.order.status === 'LIVREE'
+                ? 'Livrée et encaissée' : statuses[r.order.status] ?? r.order.status}</div>
               <div className="break-all text-slate-500">{r.ref}</div>
               <div>{r.source ? sources[r.source] ?? r.source : r.metaClick ? 'Meta' : 'Source inconnue'}
                 {r.medium && ' · ' + r.medium}{r.metaClick && ' · Clic Meta détecté'}</div>
@@ -254,7 +295,7 @@ export default function MetaSettings() {
           </div>
         </div>
         {observed > 0 && <p className="mx-4 mb-4 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
-          <AlertCircle size={16} className="mt-0.5 shrink-0" />Commandes locales enregistrées sur les 7 derniers jours, toutes sources confondues. Une livraison seule ne confirme ni le paiement ni l’origine publicitaire.
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />Les totaux par produit regroupent les commandes locales créées sur les 7 derniers jours, toutes sources confondues. Le détail du tunnel concerne uniquement les commandes qui lui sont reliées.
         </p>}
         <div className="divide-y border-t">
           {visible.map(p => {

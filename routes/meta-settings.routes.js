@@ -2,6 +2,7 @@ import express from 'express';
 import prisma from '../config/prisma.js';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import { getMetaObservation } from '../services/meta-observation.service.js';
+import { PAID_EVENT_NAME } from '../services/meta-paid-delivery.service.js';
 
 const router = express.Router();
 router.use(authenticate, authorize('ADMIN'));
@@ -144,7 +145,7 @@ router.get('/', settingsRoute(async (req, res) => {
     pixels,
     products,
     observation: await getMetaObservation(prisma, pixels),
-    eventName: 'CommandeLivreePayee',
+    eventName: PAID_EVENT_NAME,
     transmission: false,
     includeValue: false
   });

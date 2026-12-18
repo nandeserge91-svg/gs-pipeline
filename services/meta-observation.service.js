@@ -1,7 +1,8 @@
 import { CFA_TUNNEL } from './cfa-signature.service.js';
+import { listCfaPaidDeliveries, observesCfa, summarizeCfaPaidDeliveries } from './meta-paid-delivery.service.js';
 
 // Comptage local des commandes créées dans les sept derniers jours, toutes sources confondues.
-// Aucun montant ni renseignement sur les clients n'est lu. LIVREE ne prouve pas l'encaissement.
+// Le bilan des encaissements de Comble-Fente est distinct des statistiques générales.
 const closedWithoutDelivery = new Set(['ANNULEE', 'REFUSEE', 'ANNULEE_LIVRAISON', 'RETOURNE']);
 
 export async function getMetaObservation(db, pixels, now = new Date()) {
@@ -33,7 +34,7 @@ export async function getMetaObservation(db, pixels, now = new Date()) {
   }
   // Une source par défaut sur la commande ne renseigne ni le tunnel ni le clic.
   const origins = {};
-  const pilot = pixels.find(p => p.observe && p.productIds.length && p.tunnelUrls?.includes(CFA_TUNNEL));
+  const pilot = pixels.find(observesCfa);
   if (pilot) {
     const rows = await db.orderAttribution.findMany({
       where: {
@@ -49,6 +50,7 @@ export async function getMetaObservation(db, pixels, now = new Date()) {
       orderBy: [{ createdAt: 'desc' }, { orderId: 'desc' }],
     });
     origins[pilot.id] = {
+      paid: summarizeCfaPaidDeliveries(await listCfaPaidDeliveries(db, pilot, { since, until: now })),
       linked: rows.length,
       clicks: rows.filter(row => row.metaClick).length,
       withAd: rows.filter(row => row.adId).length,

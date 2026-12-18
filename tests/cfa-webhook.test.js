@@ -214,6 +214,7 @@ test('PostgreSQL local : deux créations simultanées puis rejeu après suppress
   await db.order.update({ where: { id: orderId }, data: { productId: product.id } });
   const expected = {
     linked: 1, clicks: 1, withAd: 1, unknown: 0,
+    paid: { total: 0, withClick: 0, withAd: 0, undated: 0, recent: [] },
     recent: [{
       ref, source: 'facebook', medium: 'paid_social', metaClick: true,
       campaignId: '120000000000000001', adsetId: '120000000000000002', adId: '120000000000000003',
