@@ -71,8 +71,9 @@ function request(method, url, body, token = admin) {
   });
 }
 
-test('les quatre routes exigent un administrateur connecté', async () => {
-  for (const [method, url] of [['GET', '/'], ['POST', '/pixels'], ['PUT', '/pixels/1'], ['DELETE', '/pixels/1']]) {
+test('toutes les routes de suivi exigent un administrateur connecté', async () => {
+  for (const [method, url] of [['GET', '/'], ['POST', '/pixels'], ['PUT', '/pixels/1'], ['DELETE', '/pixels/1'],
+    ['POST', '/pixels/1/delivery']]) {
     assert.equal((await request(method, url, draft, null)).status, 401);
     assert.equal((await request(method, url, draft, manager)).status, 403);
   }

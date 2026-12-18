@@ -3,6 +3,7 @@ import prisma from '../config/prisma.js';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import { getMetaObservation } from '../services/meta-observation.service.js';
 import { PAID_EVENT_NAME } from '../services/meta-paid-delivery.service.js';
+import { manageTunnel, TunnelError } from '../services/meta-tunnel.service.js';
 
 const router = express.Router();
 router.use(authenticate, authorize('ADMIN'));
@@ -107,6 +108,7 @@ function settingsRoute(handler) {
     try {
       await handler(req, res);
     } catch (error) {
+      if (error instanceof TunnelError) return res.status(error.status).json({ error: error.message });
       if (error instanceof InvalidSetting) return res.status(400).json({ error: error.message });
       switch (error.code) {
         case 'P2002':
@@ -172,6 +174,10 @@ async function savePixel(req, res) {
 }
 
 router.post('/pixels', settingsRoute(savePixel));
+router.post('/pixels/:id/delivery', settingsRoute(async (req, res) => {
+  const state = await manageTunnel(prisma, settingId(req.params.id), req.body);
+  res.json(state);
+}));
 router.put('/pixels/:id', settingsRoute(savePixel));
 router.delete('/pixels/:id', settingsRoute(async (req, res) => {
   await prisma.metaPixel.delete({ where: { id: settingId(req.params.id) } });

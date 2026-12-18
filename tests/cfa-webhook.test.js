@@ -201,7 +201,10 @@ test('PostgreSQL local : deux créations simultanées puis rejeu après suppress
   assert.equal(orders[0].montant, 4900);
   const marker = () => db.orderAttribution.findUnique({ where: { uid } });
   const link = await marker();
-  assert.deepEqual(link, { ...verifyCfaOrigin(body, publicKey), orderId: orders[0].id, createdAt: link.createdAt });
+  assert.deepEqual(link, {
+    ...verifyCfaOrigin(body, publicKey), originPixelId: null, originProductCode: null,
+    orderId: orders[0].id, createdAt: link.createdAt
+  });
 
   // Isoler le comptage de tout produit préexistant dans la base temporaire.
   const product = await db.product.create({ data: { code, nom: code, prixUnitaire: 4900 } });

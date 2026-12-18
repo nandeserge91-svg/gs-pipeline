@@ -188,6 +188,9 @@ model OrderAttribution {
   order      Order?   @relation(fields: [orderId], references: [id], onDelete: SetNull)
   ref        String
   tunnelUrl  String
+  // Instantané signé par le site. Les attributions Comble-Fente v1 restent inchangées.
+  originPixelId     String? @db.VarChar(25)
+  originProductCode String? @db.VarChar(80)
   source     String?
   medium     String?
   metaClick  Boolean

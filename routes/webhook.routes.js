@@ -310,7 +310,7 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
     const errors = validationResult(req);
     if (pilot) {
       const invalid = () => res.status(400).json({ success: false, error: 'Données invalides' });
-      if (!errors.isEmpty() || typeof req.body.cfa_origin !== 'string' || req.body.tag !== 'Comble_fente') {
+      if (!errors.isEmpty() || typeof req.body.cfa_origin !== 'string') {
         return invalid();
       }
       try {
@@ -366,7 +366,7 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
       // Retirer uniquement la balise publicitaire avant la recherche produit.
       // SCARGEL-TIK trouve donc le produit SCARGEL, sans produit ni stock séparé.
       sourceAttribution = parseTaggedProductSource(cleanedSearchTerm);
-      cleanedSearchTerm = sourceAttribution.productKey;
+      cleanedSearchTerm = origin?.originProductCode ?? sourceAttribution.productKey;
       
       log('📥 Tag reçu:', searchTerm);
       log('🧹 Tag nettoyé:', cleanedSearchTerm);
@@ -394,7 +394,7 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
       }
       
       // Si pas trouvé, chercher par nom (contient)
-      if (!product) {
+      if (!product && !origin?.originProductCode) {
         log('⚠️ Pas trouvé par code, recherche par nom...');
         product = await db.product.findFirst({
           where: { 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { AlertCircle, Check, ChevronRight, Eye, Lock, Plus, Radio, RefreshCw, Search, Trash2, X } from 'lucide-react';
@@ -7,6 +7,11 @@ import { api } from '../../lib/api';
 
 type Product = { id: number; code: string; nom: string; actif: boolean };
 type Pixel = { id: number; name: string; pixelId: string; tunnelUrls: string[]; productIds: number[]; observe: boolean };
+type TunnelState = {
+  url: string; productCode: string; pixelId: string; mode: 'legacy' | 'direct' | 'paused';
+  ready: boolean; reason: string | null; revision: number;
+};
+type TunnelAction = { action: 'inspect' } | { action: 'activate' | 'pause'; revision: number };
 type Totals = { total: number; delivered: number; cancelled: number; ongoing: number };
 type Origin = {
   order: { id: number; status: string };
@@ -93,14 +98,14 @@ function PaidDeliverySummary({ paid }: { paid: PaidDeliveries }) {
   </section>;
 }
 
-function TunnelOrigins({ data }: { data: Origins }) {
+function TunnelOrigins({ data, cfaOnly }: { data: Origins; cfaOnly: boolean }) {
   return <section className="mx-4 mb-4 rounded-xl border border-blue-100 bg-blue-50/40 px-3 py-3 text-xs text-slate-700 sm:mx-5">
-    <h3 className="mb-2 text-sm font-semibold text-slate-900">Comble-Fente Auto · Livraisons locales du tunnel</h3>
+    <h3 className="mb-2 text-sm font-semibold text-slate-900">{cfaOnly ? 'Comble-Fente Auto · Livraisons locales du tunnel' : 'Livraisons locales des tunnels associés à ce pixel'}</h3>
     {data.paid && <PaidDeliverySummary paid={data.paid} />}
     <h4 className="font-semibold text-slate-900">Origine des commandes créées sur les 7 derniers jours</h4>
-    {data.linked === 0 ? <p className="mt-2">Aucune commande reliée à ce tunnel sur cette période.</p> : <>
+    {data.linked === 0 ? <p className="mt-2">Aucune commande reliée sur cette période.</p> : <>
       <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-        <span><b>{data.linked}</b> {data.linked === 1 ? 'commande reliée' : 'commandes reliées'} au tunnel</span>
+        <span><b>{data.linked}</b> {data.linked === 1 ? 'commande reliée' : 'commandes reliées'}</span>
         <span><b>{data.clicks}</b> avec un identifiant de clic Meta</span>
         <span><b>{data.withAd}</b> avec un identifiant d’annonce</span>
         <span><b>{data.unknown}</b> d’origine inconnue</span>
@@ -130,6 +135,7 @@ function TunnelOrigins({ data }: { data: Origins }) {
 }
 
 const key = ['meta-settings'];
+const cfaUrl = 'https://africastoresh.site/comble-fente-auto/';
 const empty: Pixel = { id: 0, name: '', pixelId: '', tunnelUrls: [''], productIds: [], observe: false };
 const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50';
 const secondary = 'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50';
@@ -139,11 +145,84 @@ const searchProduct = (p: Product) => p.code + ' ' + p.nom;
 const errorText = (e: unknown) => isAxiosError(e) && typeof e.response?.data?.error === 'string'
   ? e.response.data.error : 'Impossible de joindre AFGestion. Réessaie dans un instant.';
 
-function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: Settings; close: () => void }) {
+function TunnelDelivery({ pixel, url }: { pixel: Pixel; url: string }) {
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const control = useMutation({
+    mutationFn: async (request: TunnelAction) => {
+      const { data } = await api.post<TunnelState>('/meta-settings/pixels/' + pixel.id + '/delivery', { url, ...request });
+      if (data && typeof data === 'object' && 'error' in data && typeof data.error === 'string') throw new Error(data.error);
+      if (data?.url !== url || !['legacy', 'direct', 'paused'].includes(data.mode) ||
+        !Number.isSafeInteger(data.revision) || data.revision < 0 || typeof data.ready !== 'boolean' ||
+        typeof data.productCode !== 'string' || typeof data.pixelId !== 'string' ||
+        (data.reason !== null && typeof data.reason !== 'string') || (data.ready && data.pixelId !== pixel.pixelId)) {
+        throw new Error('Réponse du tunnel invalide. Vérifie à nouveau ce tunnel.');
+      }
+      return data;
+    },
+    retry: false,
+  });
+  const state = control.data;
+  const pause = state?.mode === 'direct';
+  const button = pause ? 'Mettre en pause' : state?.mode === 'paused' ? 'Réactiver à la livraison' : 'Activer à la livraison';
+  const pauseText = 'Le site envoie seulement Lead pour les nouvelles commandes. Les commandes déjà enregistrées en mode direct restent suivies à la livraison.';
+  const directText = 'Le site envoie Lead sans montant à la commande, puis Purchase avec le montant en FCFA quand la commande locale passe à « Livrée ».';
+  return <section aria-labelledby={id} aria-busy={control.isPending}
+    className="mx-4 mb-4 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:mx-5">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="min-w-0 flex-1 basis-48">
+        <h3 className="font-semibold">Envoi à Meta via le site</h3>
+        <p id={id} className="mt-1 break-all text-xs text-slate-600">{url}</p>
+      </div>
+      <button type="button" data-check-tunnel aria-describedby={id} className={secondary + ' !text-blue-700'}
+        disabled={control.isPending} onClick={() => control.mutate({ action: 'inspect' })}>
+        {control.isPending ? (control.variables.action === 'inspect' ? 'Vérification…' : 'Mise à jour…') : 'Vérifier le tunnel'}
+      </button>
+    </div>
+    {control.isError && <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-rose-800">
+      {isAxiosError(control.error) ? errorText(control.error) : control.error.message}
+    </p>}
+    <div aria-live="polite">
+      {state && <div className="mt-3 space-y-1 border-t pt-3 text-slate-700">
+        <p className="break-all text-xs">{state.productCode} · Pixel {state.pixelId}</p>
+        {pause ? state.ready ? <><p className="font-semibold text-emerald-800">Achat à la livraison activé</p><p>{directText}</p></>
+          : <p className="font-semibold text-amber-900">Mode livraison activé sur le site · Configuration à vérifier</p>
+          : state.mode === 'paused' ? <><p className="font-semibold text-amber-900">Achat à la livraison en pause</p><p>{pauseText}</p></>
+          : <p className="font-semibold">Suivi d’origine inchangé{state.productCode.toUpperCase() === 'SERUM-OR' && ' · Purchase envoyé dès la commande'}</p>}
+        {(!state.ready || state.reason) && <p className="rounded-lg bg-amber-50 p-2 text-amber-900">
+          {state.reason || 'Ce tunnel ne peut pas encore être activé. Vérifie le connecteur et les associations du pixel.'}
+        </p>}
+      </div>}
+    </div>
+    {state && state.pixelId === pixel.pixelId && (pause || state.ready) && <>
+      <button type="button" className={'mt-3 ' + (pause ? secondary : primary)} aria-describedby={id}
+        aria-haspopup="dialog" onClick={() => dialog.current?.showModal()}>{button}</button>
+      <dialog ref={dialog} aria-labelledby={id + '-title'}
+        className="m-auto max-h-[92dvh] w-[94vw] max-w-lg space-y-4 overflow-y-auto rounded-2xl bg-white p-5 text-slate-900 shadow-2xl backdrop:bg-slate-950/50">
+        <h3 id={id + '-title'} className="text-lg font-bold">{pause ? 'Mettre les achats à la livraison en pause ?' : 'Activer les achats à la livraison ?'}</h3>
+        <div className="break-all rounded-lg bg-slate-50 p-3"><strong>{state.productCode}</strong> · Pixel {state.pixelId}<p>{url}</p></div>
+        <p>{pause ? pauseText : directText}</p>
+        {state.mode === 'legacy' && <p className="font-medium text-amber-900">Seules les nouvelles commandes sont concernées. Une pause suspend les achats des nouvelles commandes sans rétablir le suivi d’origine.</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={secondary} onClick={() => dialog.current?.close()}>Annuler</button>
+          <button type="button" className={primary} onClick={() => {
+            dialog.current?.close();
+            control.mutate({ action: pause ? 'pause' : 'activate', revision: state.revision });
+          }}>{pause ? 'Confirmer la pause' : 'Confirmer l’activation'}</button>
+        </div>
+      </dialog>
+    </>}
+  </section>;
+}
+
+function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: Settings; close: (savedId?: number) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(initial.tunnelUrls.length ? initial : { ...initial, tunnelUrls: [''] });
   const [search, setSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const disconnect = initial.observe && (confirmDelete || !draft.observe || initial.pixelId !== draft.pixelId.trim() ||
+    initial.productIds.some(id => !draft.productIds.includes(id)) ||
+    initial.tunnelUrls.some(url => !draft.tunnelUrls.some(next => next.trim().replace(/\/+$/, '') + '/' === url)));
   const client = useQueryClient();
   useEffect(() => {
     const el = dialog.current!;
@@ -159,10 +238,10 @@ function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: S
       if (id) return api.put(path + '/' + id, payload);
       return api.post(path, payload);
     },
-    onSuccess: async (_, remove) => {
+    onSuccess: async (response, remove) => {
       await client.invalidateQueries({ queryKey: key });
       toast.success(remove ? 'Configuration supprimée dans AFGestion.' : 'Configuration enregistrée dans AFGestion.');
-      close();
+      close(remove ? undefined : response.data.id);
     },
   });
   const assigned = new Map<number, string>();
@@ -183,9 +262,12 @@ function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: S
       className="m-auto max-h-[92dvh] w-[94vw] max-w-xl overflow-y-auto rounded-2xl bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/50">
       <div className="flex items-center justify-between gap-3 border-b px-5 py-4">
         <h2 id="meta-title" className="text-lg font-bold">{confirmDelete ? 'Retirer ce pixel d’AFGestion ?' : draft.id ? 'Configurer le pixel' : 'Ajouter un pixel'}</h2>
-        <button type="button" disabled={change.isPending} onClick={close} aria-label="Fermer" className="rounded-lg p-2 hover:bg-slate-100"><X size={19} /></button>
+        <button type="button" disabled={change.isPending} onClick={() => close()} aria-label="Fermer" className="rounded-lg p-2 hover:bg-slate-100"><X size={19} /></button>
       </div>
       {change.isError && <p role="alert" className="sticky top-0 z-10 mx-5 mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{errorText(change.error)}</p>}
+      {disconnect && <p role="alert" className="mx-5 mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+        Retirer une association ou désactiver l’observation interrompt l’envoi des achats concernés, y compris pour les livraisons en attente. Pour suspendre uniquement les nouvelles commandes d’un tunnel compatible, utilise « Mettre en pause ».
+      </p>}
       {confirmDelete ? (
         <div className="space-y-5 p-5 text-sm">
           <p>Les associations de <strong>{initial.name}</strong> seront retirées. Le pixel sur Meta, les produits et les commandes resteront intacts.</p>
@@ -243,13 +325,13 @@ function PixelDialog({ initial, settings, close }: { initial: Pixel; settings: S
               <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0 accent-blue-700" disabled={!draft.productIds.length}
                 checked={draft.observe} onChange={e => setDraft({ ...draft, observe: e.target.checked })} />
               <span><strong>Observer les livraisons dans AFGestion</strong>
-                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours. Pour Comble-Fente Auto uniquement, cette option déclenche aussi l’envoi via le site dès la validation « Livrée », sans contrôle périodique.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
+                <span className="mt-1 block text-xs leading-5 text-slate-600">{draft.productIds.length ? 'Affiche les statuts sur 7 jours et active automatiquement l’envoi pour Comble-Fente Auto. Pour les autres tunnels compatibles, enregistre puis clique sur « Vérifier le tunnel » pour choisir le mode d’envoi.' : 'Associe au moins un produit pour activer le suivi local.'}</span>
               </span>
             </label>
             <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
               {!!draft.id && <button type="button" className="mr-auto rounded-lg p-2 text-rose-700 hover:bg-rose-50" title="Retirer le pixel" aria-label="Retirer le pixel"
                 onClick={() => {change.reset(); setConfirmDelete(true);}}><Trash2 size={18} /></button>}
-              <button type="button" className={secondary} onClick={close}>Annuler</button>
+              <button type="button" className={secondary} onClick={() => close()}>Annuler</button>
               <button type="submit" className={primary} disabled={!draft.name.trim()}><Check size={16} />{change.isPending ? 'Enregistrement…' : 'Enregistrer'}</button>
             </div>
           </fieldset>
@@ -283,6 +365,19 @@ export default function MetaSettings() {
   );
   const observed = data.pixels.filter(p => p.observe).length;
   const count = data.pixels.length;
+  const closeEditor = (savedId?: number) => {
+    setEditing(null);
+    if (!savedId) return;
+    if (!visible.some(p => p.id === savedId)) {
+      setSearch('');
+      setFilter('all');
+    }
+    requestAnimationFrame(() => {
+      const check = document.querySelector<HTMLButtonElement>('#meta-pixel-' + savedId + ' [data-check-tunnel]');
+      check?.focus({ preventScroll: true });
+      check?.scrollIntoView({ block: 'nearest' });
+    });
+  };
   return (
     <div className="mx-auto max-w-6xl space-y-5 text-slate-900">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -294,10 +389,10 @@ export default function MetaSettings() {
       </header>
       <section className="flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-950">
         <Lock size={18} className="mt-0.5 shrink-0 text-blue-700" />
-        <div className="min-w-0"><h2 className="font-semibold">Paiement à la livraison · Comble-Fente Auto</h2>
+        <div className="min-w-0"><h2 className="font-semibold">Paiement à la livraison</h2>
           {data.includeValue && data.eventName === 'Purchase' ? <>
-            <p className="mt-1 leading-5">Sur Comble-Fente Auto uniquement, le site envoie <strong>Lead sans montant</strong> à la commande.</p>
-            <p className="mt-1 leading-5">Dès la validation « Livrée » d’une commande locale liée au suivi actif, AFGestion prévient le site sans attendre de contrôle périodique. Le site envoie alors à Meta <strong>Purchase avec le montant de la commande en FCFA</strong> (XOF).</p>
+            <p className="mt-1 leading-5">Sur un tunnel actif, le site envoie <strong>Lead sans montant</strong> à la commande. Dès la validation « Livrée » d’une commande locale reliée, AFGestion prévient le site qui envoie à Meta <strong>Purchase avec le montant de la commande en FCFA</strong> (XOF).</p>
+            <p className="mt-1 leading-5">Comble-Fente Auto fonctionne automatiquement en observation. Pour les autres tunnels, le site doit intégrer le connecteur. Après enregistrement, vérifie puis active chaque tunnel compatible séparément.</p>
           </> : <p className="mt-1 leading-5">Le suivi des livraisons reste local. AFGestion n’envoie aucun événement directement à Meta.</p>}
         </div>
       </section>
@@ -319,14 +414,14 @@ export default function MetaSettings() {
           </div>
         </div>
         {observed > 0 && <p className="mx-4 mb-4 flex items-start gap-2 rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-600">
-          <AlertCircle size={16} className="mt-0.5 shrink-0" />Les totaux par produit regroupent les commandes locales créées sur les 7 derniers jours, toutes sources confondues. Le détail du tunnel concerne uniquement les commandes qui lui sont reliées.
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />Les totaux par produit regroupent les commandes locales créées sur les 7 derniers jours, toutes sources confondues. Le détail par pixel concerne uniquement les commandes reliées à ses tunnels.
         </p>}
         <div className="divide-y border-t">
           {visible.map(p => {
             const totals = data.observation.counts[p.id];
             const attached = linked(p);
             const origins = data.observation.origins?.[p.id];
-            return <div key={p.id}>
+            return <div key={p.id} id={'meta-pixel-' + p.id}>
               <button onClick={() => setEditing(p)} type="button" aria-label={'Configurer ' + p.name}
               className="grid w-full grid-cols-[1fr_auto] items-center gap-2 px-4 py-4 text-left text-sm hover:bg-slate-50 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:gap-x-5">
               <span className="min-w-0">
@@ -346,13 +441,16 @@ export default function MetaSettings() {
                 <span><b>{totals.cancelled}</b> annulées, refusées ou retournées</span><span><b>{totals.ongoing}</b> en cours</span>
               </span>}
               </button>
-              {origins && <TunnelOrigins data={origins} />}
+              {p.tunnelUrls.filter(url => url !== cfaUrl).map(url =>
+                <TunnelDelivery key={[url, p.pixelId, p.observe, ...p.productIds].join('|')} url={url} pixel={p} />
+              )}
+              {origins && <TunnelOrigins data={origins} cfaOnly={p.tunnelUrls.length === 1 && p.tunnelUrls[0] === cfaUrl} />}
             </div>;
           })}
           {!visible.length && <p className="p-8 text-center text-sm text-slate-600">{!count ? 'Ajoute ton premier pixel pour associer tes produits.' : 'Aucun pixel ne correspond à la recherche.'}</p>}
         </div>
       </section>
-      {editing && <PixelDialog initial={editing} settings={data} close={() => setEditing(null)} />}
+      {editing && <PixelDialog initial={editing} settings={data} close={closeEditor} />}
     </div>
   );
 }

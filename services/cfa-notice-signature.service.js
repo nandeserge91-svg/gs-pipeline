@@ -1,4 +1,5 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import { isStoreRef, isStoreTunnel } from './cfa-signature.service.js';
 
 const keySelect = { publicKey: true, privateKey: true };
 const domain = 'afgestion:comble-fente-auto:purchase:v1';
@@ -57,14 +58,36 @@ export async function getCfaNoticePublicKey(db) {
   return publicKey;
 }
 
+async function signEnvelope(db, data, purpose) {
+  const payload = Buffer.from(JSON.stringify(data), 'utf8').toString('base64url');
+  const { privateKey } = await noticeKey(db);
+  const signature = sign(null, Buffer.from(purpose + '\n' + payload, 'utf8'), privateKey);
+  return { payload, signature: signature.toString('base64url') };
+}
+
+// Les commandes d'administration ne peuvent pas tenir lieu de justificatif d'achat.
+export function signTunnelSetting(db, { url, pixelId, productCode, action, revision }) {
+  if (!isStoreTunnel(url) || !['inspect', 'pause', 'activate'].includes(action) ||
+      typeof pixelId !== 'string' || !/^[1-9]\d{4,24}$/.test(pixelId) ||
+      (action === 'inspect' ? revision !== null || productCode !== null :
+        !Number.isSafeInteger(revision) || revision < 0 ||
+        typeof productCode !== 'string' || !/^[A-Z0-9][A-Z0-9_-]{0,79}$/.test(productCode))) {
+    throw new Error('Commande de configuration invalide.');
+  }
+  return signEnvelope(db, { url, pixelId, productCode, action, revision, timestamp: Math.floor(Date.now() / 1000) },
+    'afgestion:tunnel:settings:v2');
+}
+
 export async function signCfaNotice(db, purchase, now = new Date()) {
   const { uid, ref, pixelId, eligible, eventName, eventId, eventTime, value, currency } = purchase ?? {};
+  const store = purchase?.tunnelUrl !== undefined;
   const timestamp = now instanceof Date ? Math.floor(now.getTime() / 1000) : NaN;
   if (eligible !== true ||
       typeof uid !== 'string' || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(uid) ||
-      typeof ref !== 'string' || !/^CF-\d{8}-\d{6}-[A-Z0-9]{4}$/.test(ref) ||
+      typeof ref !== 'string' || (store ? !isStoreRef(ref) || !isStoreTunnel(purchase.tunnelUrl) :
+        !/^CF-\d{8}-\d{6}-[A-Z0-9]{4}$/.test(ref)) ||
       typeof pixelId !== 'string' || !/^[1-9]\d{4,24}$/.test(pixelId) ||
-      eventName !== 'Purchase' || eventId !== 'cfa-livree-' + uid ||
+      eventName !== 'Purchase' || eventId !== (store ? 'afg-livree-' : 'cfa-livree-') + uid ||
       !Number.isSafeInteger(timestamp) || !Number.isSafeInteger(eventTime) ||
       eventTime <= 0 || eventTime > timestamp || timestamp - eventTime >= 7 * 86400 ||
       !Number.isSafeInteger(value) || value <= 0 || currency !== 'XOF') {
@@ -72,10 +95,8 @@ export async function signCfaNotice(db, purchase, now = new Date()) {
   }
 
   // Liste exhaustive des champs du contrat WordPress. Ne jamais sérialiser la commande entière.
-  const payload = Buffer.from(JSON.stringify({
-    uid, ref, pixelId, eventName, eventId, eventTime, value, currency, timestamp
-  }), 'utf8').toString('base64url');
-  const { privateKey } = await noticeKey(db);
-  const signature = sign(null, Buffer.from(domain + '\n' + payload, 'utf8'), privateKey);
-  return { payload, signature: signature.toString('base64url') };
+  return signEnvelope(db, {
+    uid, ref, pixelId, eventName, eventId, eventTime, value, currency, timestamp,
+    ...(store && { tunnelUrl: purchase.tunnelUrl })
+  }, store ? 'afgestion:tunnel:purchase:v2' : domain);
 }

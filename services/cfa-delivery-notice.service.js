@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { CFA_TUNNEL } from './cfa-signature.service.js';
+import { CFA_TUNNEL, isStoreRef, isStoreTunnel } from './cfa-signature.service.js';
 import { signCfaNotice } from './cfa-notice-signature.service.js';
 import { readCfaPurchase } from './meta-paid-delivery.service.js';
 
 const destination = 'https://africastoresh.site/wp-json/comble-fente-auto/v1/delivery';
+const connectedDestination = 'https://africastoresh.site/wp-json/afg-meta/v1/delivery';
 const retrySeconds = [30, 120, 600, 3600, 21600, 86400];
 const leaseMs = 60000;
 
@@ -11,23 +12,20 @@ const leaseMs = 60000;
 export async function enqueueCfaDelivery(tx, order, now = new Date()) {
   if (order.status !== 'LIVREE' || order.deliveryType !== 'LOCAL' || !order.productId) return false;
   const link = await tx.orderAttribution.findFirst({
-    where: {
-      orderId: order.id, tunnelUrl: CFA_TUNNEL,
-      order: { is: {
-        product: { is: { metaPixelLink: { is: {
-          metaPixel: { is: { observe: true, tunnels: { some: { url: CFA_TUNNEL } } } }
-        } } } }
-      } }
-    },
+    where: { orderId: order.id },
     select: {
-      uid: true,
-      order: { select: { product: { select: { metaPixelLink: { select: {
-        metaPixel: { select: { pixelId: true } }
+      uid: true, ref: true, tunnelUrl: true, originPixelId: true, originProductCode: true,
+      order: { select: { product: { select: { code: true, metaPixelLink: { select: {
+        metaPixel: { select: { pixelId: true, observe: true, tunnels: { select: { url: true } } } }
       } } } } } }
     },
   });
-  const pixelId = link?.order?.product?.metaPixelLink?.metaPixel?.pixelId;
-  if (!pixelId) return false;
+  const product = link?.order?.product;
+  const pixel = product?.metaPixelLink?.metaPixel;
+  if (!pixel?.observe || !pixel.tunnels.some(tunnel => tunnel.url === link.tunnelUrl)) return false;
+  const { pixelId } = pixel;
+  if (link.tunnelUrl !== CFA_TUNNEL && (!isStoreTunnel(link.tunnelUrl) || !isStoreRef(link.ref) ||
+      link.originPixelId !== pixelId || link.originProductCode !== product.code.toUpperCase())) return false;
 
   const created = await tx.cfaDeliveryNotice.createMany({
     data: [{ uid: link.uid, pixelId, nextAttemptAt: now }], skipDuplicates: true
@@ -42,8 +40,9 @@ export async function enqueueCfaDelivery(tx, order, now = new Date()) {
   return restored.count === 1;
 }
 
-export async function postCfaNotice(body) {
-  const response = await fetch(destination, {
+export async function postCfaNotice(body, tunnelUrl = CFA_TUNNEL) {
+  if (tunnelUrl !== CFA_TUNNEL && !isStoreTunnel(tunnelUrl)) throw new Error('Tunnel invalide.');
+  const response = await fetch(tunnelUrl === CFA_TUNNEL ? destination : connectedDestination, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body)
@@ -78,7 +77,7 @@ export async function dispatchCfaDelivery(db, uid, {
   if (!claim.count) return 'skipped';
   const row = await db.cfaDeliveryNotice.findFirst({
     where: { uid, claimId },
-    select: { attempts: true, pixelId: true, attribution: { select: { ref: true } } }
+    select: { attempts: true, pixelId: true, attribution: { select: { ref: true, tunnelUrl: true, originProductCode: true } } }
   });
   if (!row) return 'skipped';
 
@@ -86,11 +85,11 @@ export async function dispatchCfaDelivery(db, uid, {
   let status = 'retry';
   try {
     // Une seule lecture locale à l'envoi. La boutique n'interroge plus AFGestion.
-    const purchase = await readCfaPurchase(db, { uid, ref: row.attribution.ref, pixelId: row.pixelId }, now);
+    const purchase = await readCfaPurchase(db, { uid, ...row.attribution, pixelId: row.pixelId }, now);
     if (!purchase.eligible) {
       status = 'ineligible';
     } else {
-      const result = await post(await sign(db, purchase, clock()));
+      const result = await post(await sign(db, purchase, clock()), row.attribution.tunnelUrl);
       lastHttp = result.http;
       status = noticeStatus(result, purchase.eventId);
     }

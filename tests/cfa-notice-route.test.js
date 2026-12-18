@@ -109,9 +109,10 @@ function fixture(t, { deliveryType = 'LOCAL', role = 'LIVREUR', rollback = false
         orderAttribution: {
           async findFirst({ where }) {
             assert.equal(where.orderId, draft.order.id);
-            assert.equal(where.tunnelUrl, CFA_TUNNEL);
             if (!linked) return null;
-            return { uid, order: { product: { metaPixelLink: { metaPixel: { pixelId } } } } };
+            return { uid, tunnelUrl: CFA_TUNNEL, order: { product: { metaPixelLink: {
+              metaPixel: { pixelId, observe: true, tunnels: [{ url: CFA_TUNNEL }] }
+            } } } };
           }
         },
         cfaDeliveryNotice: {

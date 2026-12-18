@@ -1,8 +1,8 @@
 import { CFA_TUNNEL } from './cfa-signature.service.js';
-import { listCfaPaidDeliveries, observesCfa, summarizeCfaPaidDeliveries } from './meta-paid-delivery.service.js';
+import { listCfaPaidDeliveries, observedOrigins, summarizeCfaPaidDeliveries } from './meta-paid-delivery.service.js';
 
 // Comptage local des commandes créées dans les sept derniers jours, toutes sources confondues.
-// Le bilan des encaissements de Comble-Fente est distinct des statistiques générales.
+// Le bilan des encaissements des tunnels signés est distinct des statistiques générales.
 const closedWithoutDelivery = new Set(['ANNULEE', 'REFUSEE', 'ANNULEE_LIVRAISON', 'RETOURNE']);
 
 export async function getMetaObservation(db, pixels, now = new Date()) {
@@ -34,28 +34,34 @@ export async function getMetaObservation(db, pixels, now = new Date()) {
   }
   // Une source par défaut sur la commande ne renseigne ni le tunnel ni le clic.
   const origins = {};
-  const pilot = pixels.find(observesCfa);
-  if (pilot) {
-    const rows = await db.orderAttribution.findMany({
+  for (const pilot of pixels) {
+    const origin = observedOrigins(pilot);
+    if (!origin) continue;
+    const multi = origin.tunnelUrl !== CFA_TUNNEL;
+    const linked = await db.orderAttribution.findMany({
       where: {
-        tunnelUrl: CFA_TUNNEL,
+        ...origin,
         order: { is: {
           productId: { in: pilot.productIds }, deliveryType: 'LOCAL', createdAt: { gte: since, lte: now },
         } },
       },
       select: {
         ref: true, source: true, medium: true, metaClick: true, campaignId: true, adsetId: true, adId: true,
-        order: { select: { id: true, status: true } },
+        ...(multi && { originProductCode: true }),
+        order: { select: { id: true, status: true, ...(multi && { product: { select: { code: true } } }) } },
       },
       orderBy: [{ createdAt: 'desc' }, { orderId: 'desc' }],
     });
+    const rows = linked.filter(row => !row.originProductCode || row.originProductCode === row.order.product?.code.toUpperCase());
     origins[pilot.id] = {
       paid: summarizeCfaPaidDeliveries(await listCfaPaidDeliveries(db, pilot, { since, until: now })),
       linked: rows.length,
       clicks: rows.filter(row => row.metaClick).length,
       withAd: rows.filter(row => row.adId).length,
       unknown: rows.filter(row => !row.source && !row.metaClick && !row.adId && !row.adsetId && !row.campaignId).length,
-      recent: rows.slice(0, 10),
+      recent: rows.slice(0, 10).map(({ originProductCode, order: { id, status }, ...rest }) => ({
+        ...rest, order: { id, status }
+      })),
     };
   }
   return { since, until: now, counts, origins };
