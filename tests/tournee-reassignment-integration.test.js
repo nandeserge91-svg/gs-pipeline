@@ -28,7 +28,7 @@ for (const secondDay of [firstDay, '2027-01-20']) {
     checkDatabase();
     const { PrismaClient } = await import('@prisma/client');
     const { loadDailyDrivers } = await import('../services/daily-deliveries.service.js');
-    const { calculatePoint } = await import('../services/daily-point.service.js');
+    const { calculatePoint, readDailyPoint, addDailyEntry } = await import('../services/daily-point.service.js');
     const db = new PrismaClient({ datasources: { db: { url: testUrl } } });
     t.after(() => db.$disconnect());
     const rollback = new Error('Fin du scénario fictif');
@@ -94,6 +94,29 @@ for (const secondDay of [firstDay, '2027-01-20']) {
       assert.deepEqual([recipient.given, recipient.open, recipient.due, final.due], [1, 0, 9500, 9500]);
       if (secondDay !== firstDay) assert.deepEqual((await point(firstDay)).drivers, []);
       assert.deepEqual((await point(deliveryDay)).drivers, [], 'Aucun second débit le jour de la livraison.');
+
+      // Saisie rapide le 21 sur le point ouvert du 19 ou du 20.
+      const cashier = await tx.user.create({ data: {
+        role: 'ADMIN', prenom: 'Caisse', nom: 'Test', password: randomUUID(),
+        email: `admin-${tag}@example.invalid`
+      } });
+      const read = day => readDailyPoint(tx, day, deliveryDay);
+      const before = await read(secondDay);
+      const entry = {
+        day: secondDay, booked: secondDay, kind: 'RECEIPT', driverId: b.id, value: 8000,
+        requestId: randomUUID(), revision: before.revision,
+      };
+      const save = data => addDailyEntry(tx, data, cashier, deliveryDay);
+      await assert.rejects(save({ ...entry, booked: deliveryDay }), /caisse du point sélectionné/);
+      const saved = await save(entry);
+      assert.deepEqual(await save(entry), saved);
+      const after = await read(secondDay);
+      const payment = after.cash.find(e => e.id === saved.id);
+      assert.deepEqual([payment.booked, payment.driverName, payment.actor, payment.mode, payment.receiver],
+        [secondDay, 'B Fictif', 'Caisse Test', '', '']);
+      assert.equal(after.net - before.net, 8000);
+      assert.equal(after.drivers.find(d => d.id === b.id).left, 1500);
+      assert.ok(!(await read(deliveryDay)).cash.some(e => e.id === saved.id));
       throw rollback;
     }, { timeout: 30000 }), error => {
       if (error !== rollback) throw error;

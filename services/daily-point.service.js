@@ -238,6 +238,8 @@ function validatedEntry(input, today) {
   // En saisie rapide, le livreur et l'auteur sont déjà identifiés. Ne pas
   // inventer un mode de paiement ou un bénéficiaire pour compléter la fiche.
   const detailed = isPayment && (input.receiver !== undefined || input.mode !== undefined);
+  requireValid(!isPayment || detailed || booked === day,
+    'Le versement doit être enregistré dans la caisse du point sélectionné. Actualisez le point.');
   const receiver = detailed ? field(input.receiver, 80, true) : '';
   const mode = detailed ? field(input.mode, 32, true) : '';
   requireValid(!detailed || modes.includes(mode), 'Mode de versement invalide.');

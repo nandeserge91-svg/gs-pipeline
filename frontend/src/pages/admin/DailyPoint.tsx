@@ -102,7 +102,9 @@ function TourSummary({ point: p }: { point: Point }) {
       </div>
     </section>
     <h3 className="af-basis">Montants des tournées du {fr(p.day)} · {locals} livraison{locals > 1 ? 's locales' : ' locale'}
-      <small className="block">Le montant dû suit la date de tournée, quelle que soit la date de livraison. La caisse suit la date de réception des fonds.</small>
+      <small className="block">{p.closure
+        ? 'Le bilan est figé. Les règlements de dettes entrent en caisse le jour de leur réception.'
+        : 'Les versements saisis ici entrent dans la caisse du ' + fr(p.day) + ', même si la livraison a eu lieu plus tard.'}</small>
     </h3>
   </>
 }
@@ -180,8 +182,7 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
   const [error, setError] = useState('')
   const value = Number(amount)
   const withReceiver = !!debt
-  const booked = debt ? receivedOn : driver && kind !== 'DEDUCTION' ? p.today : day
-  const closedCash = !!driver && kind !== 'DEDUCTION' && p.archives.some(a => a.day === booked)
+  const booked = debt ? receivedOn : day
   const surplus = left !== undefined && value > left
   const needNote = surplus || ['DIRECT', 'DEDUCTION', 'EXPENSE', 'INCOME'].includes(kind)
   const buttonLabel = debt ? 'Enregistrer le règlement' : kind === 'RECEIPT' ? 'Enregistrer le versement'
@@ -206,7 +207,6 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     const note = String(fields.get('note') || '').trim()
     const receiver = String(fields.get('receiver') || '').trim()
     const mode = String(fields.get('mode') || '')
-    if (closedCash) return setError('La caisse de cette journée est clôturée.')
     if (!Number.isSafeInteger(value) || value < 1 || value > 999999999) return setError('Saisissez un montant entier en FCFA.')
     if (withReceiver && !receiver) return setError('Précisez qui a reçu le paiement.')
     if (needNote && !note) return setError('Précisez le motif de cette écriture.')
@@ -235,30 +235,28 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
       </div>}
       {kind === 'DIRECT' && <p className="af-reception">Ce paiement entre en caisse et réduit le dû. Vérifiez qu’il n’est pas déjà prépayé.</p>}
       {kind === 'DEDUCTION' && <p className="af-reception">Cette déduction réduit le dû sans mouvement de caisse.</p>}
-      {closedCash ? <div className="af-note af-watch">La caisse du {fr(booked)} est clôturée. Aucun encaissement possible sur cette journée.</div> : <>
-        <div className="af-flex af-foot">
-          <label>{kind === 'DEDUCTION' ? 'Montant à déduire' : 'Montant reçu'} (FCFA)
-            <input type="number" inputMode="numeric" min={1} max={receipt ? 999999999 : driver.left}
-              step={1} required autoFocus placeholder="0" value={amount} onChange={e => { setAmount(e.target.value); setError('') }} />
-          </label>
-          {receipt && <button type="button" className="af-link" onClick={() => { setAmount(String(driver.left)); setError('') }}>Tout reçu · {money(driver.left)}</button>}
-          <strong aria-live="polite" className={surplus ? 'af-amber' : value === driver.left ? 'af-green' : ''}>
-            {surplus ? 'Surplus ' + money(value - driver.left) : 'Reste ' + money(driver.left - value)}
-          </strong>
-          <button type="submit" className="af-primary" disabled={!amount}>{buttonLabel}</button>
-        </div>
-        {(needNote || showNote) && <div className="af-flex af-foot">
-          <label>{needNote ? 'Motif obligatoire' : 'Note ou référence'}
-            <input name="note" maxLength={250} required={needNote} placeholder={needNote ? 'Précisez le motif' : 'Facultatif'} />
-          </label>
-        </div>}
-        {error && <div role="alert" className="af-error">{error}</div>}
-      </>}
+      <div className="af-flex af-foot">
+        <label>{kind === 'DEDUCTION' ? 'Montant à déduire' : 'Montant reçu'} (FCFA)
+          <input type="number" inputMode="numeric" min={1} max={receipt ? 999999999 : driver.left}
+            step={1} required autoFocus placeholder="0" value={amount} onChange={e => { setAmount(e.target.value); setError('') }} />
+        </label>
+        {receipt && <button type="button" className="af-link" onClick={() => { setAmount(String(driver.left)); setError('') }}>Tout reçu · {money(driver.left)}</button>}
+        <strong aria-live="polite" className={surplus ? 'af-amber' : value === driver.left ? 'af-green' : ''}>
+          {surplus ? 'Surplus ' + money(value - driver.left) : 'Reste ' + money(driver.left - value)}
+        </strong>
+        <button type="submit" className="af-primary" disabled={!amount}>{buttonLabel}</button>
+      </div>
+      {(needNote || showNote) && <div className="af-flex af-foot">
+        <label>{needNote ? 'Motif obligatoire' : 'Note ou référence'}
+          <input name="note" maxLength={250} required={needNote} placeholder={needNote ? 'Précisez le motif' : 'Facultatif'} />
+        </label>
+      </div>}
+      {error && <div role="alert" className="af-error">{error}</div>}
       <div className="af-quick-links">
-        {kind !== 'DEDUCTION' && !closedCash && <span>Caisse du {fr(booked)}</span>}
+        {kind !== 'DEDUCTION' && <span>Caisse du {fr(booked)}</span>}
         {receipt && <>
-          {!needNote && !showNote && !closedCash && <button type="button" onClick={() => setShowNote(true)}>Ajouter une note</button>}
-          {!closedCash && <button type="button" onClick={() => choose('DIRECT')}>Paiement direct du client</button>}
+          {!needNote && !showNote && <button type="button" onClick={() => setShowNote(true)}>Ajouter une note</button>}
+          <button type="button" onClick={() => choose('DIRECT')}>Paiement direct du client</button>
           <button type="button" onClick={() => choose('DEDUCTION')}>Déduction validée</button>
         </>}
       </div>
@@ -409,7 +407,7 @@ function Cash({ point: p, save }: Actions) {
     receivers.set(name, (receivers.get(name) || 0) + e.value)
   }
   return <>
-    <div className="af-total">La caisse du {fr(p.day)} regroupe les fonds reçus ce jour, y compris les règlements de tournées antérieures.</div>
+    <div className="af-total">La caisse du {fr(p.day)} regroupe les versements du point et les règlements de dettes enregistrés à cette date.</div>
     <div className="af-grid">
       <section>
         <h3>Entrées du {fr(p.day)}</h3>
@@ -739,10 +737,10 @@ export default function DailyPoint() {
           </nav>
           <View key={day + '-' + point.revision} point={point} page={page} go={go} save={save} />
         </fieldset>
-        <div id="af-info" role="status">{saving ? 'Enregistrement…' : tab === 'Caisse' ? 'Mouvements classés par date de réception ou de sortie.'
+        <div id="af-info" role="status">{saving ? 'Enregistrement…' : tab === 'Caisse' ? 'Mouvements classés par date de caisse.'
           : tab === 'Alertes' ? 'Alertes internes uniquement · Aucun message envoyé.'
           : tab === 'Dettes' ? 'Solde actualisé après chaque règlement · FCFA'
-          : tab === 'Livreurs' ? 'Montants dus par date de tournée · Caisse par date de réception · FCFA · Abidjan'
+          : tab === 'Livreurs' ? 'Montants dus par date de tournée · FCFA · Abidjan'
           : 'Montants en FCFA · Heure d’Abidjan'}
           {point.trackingFrom && !saving && <div>Suivi depuis le {fr(point.trackingFrom)} inclus.</div>}
         </div>

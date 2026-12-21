@@ -169,11 +169,8 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   const afterDirect = await get();
   assert.deepEqual([afterDirect.totalIn, afterDirect.due, afterDirect.left], [0, 9000, 9000]);
   success(await add(entry(afterDirect.revision, 'DEDUCTION', 500)));
-  // La saisie rapide n'envoie ni le nom d'un réceptionnaire ni un mode fictif.
-  const receipt = {
-    day, booked: nextDay, driverId: driver.id, kind: 'RECEIPT', value: 6500,
-    requestId: randomUUID(), revision: (await get()).revision,
-  };
+  // Les anciens versements détaillés conservent leur date d'encaissement.
+  const receipt = entry((await get()).revision, 'RECEIPT', 6500, nextDay);
   success(await add(receipt));
   success(await add(receipt));
   const beforeClose = await get();
@@ -185,7 +182,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     ['DIRECT', day, nextDay, 1000], ['RECEIPT', day, nextDay, 6500]
   ]);
   assert.equal(booked.totalIn, 7500);
-  assert.deepEqual(booked.cash.map(e => [e.receiver, e.mode]), [['Caisse test', 'Espèces'], ['', '']]);
+  assert.deepEqual(booked.cash.map(e => [e.receiver, e.mode]), [['Caisse test', 'Espèces'], ['Caisse test', 'Espèces']]);
   assert.deepEqual([booked.cash[1].driverId, booked.cash[1].driverName, booked.cash[1].actor],
     [driver.id, source.name, admin.prenom + ' ' + admin.nom]);
   // Alimenter la caisse du 19 par une recette indépendante de la tournée.
