@@ -54,6 +54,7 @@
 #af-point .af-identity {gap: 9px}
 #af-point .af-avatar {display: grid; flex: 0 0 32px; place-items: center; height: 32px; font-size: 12px; font-weight: 700; background: var(--af-bbg); color: var(--af-blue); border-radius: 50%}
 #af-point .af-name {font-size: 13.5px; font-weight: 640}
+#af-point .af-overdue-dot {display:inline-block; width:8px; height:8px; margin-right:6px; border-radius:50%; background:#dc2626; vertical-align:middle; box-shadow:0 0 0 2px #fee2e2}
 #af-point .af-identity small {display: block; font-size: 11.5px}
 #af-point .af-table .af-action {color: var(--af-blue); border-color: transparent; background: var(--af-bbg); font-size: 12.5px; min-width: 68px}
 #af-point .af-table .af-action[aria-expanded=true] {background:var(--ag-ink); color:white}

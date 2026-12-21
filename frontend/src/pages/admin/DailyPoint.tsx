@@ -17,6 +17,7 @@ type Tab = typeof tabs[number]
 type Page = { day: string; tab: Tab; driver?: number; debt?: string; from?: Tab; returnDay?: string }
 type Actions = {
   point: Point
+  reminders: ReturnType<typeof driverReminders>
   page: Page
   go: (tab: Tab, options?: Partial<Page>) => void
   save: (write: () => Promise<void>, message: string) => Promise<boolean>
@@ -354,8 +355,13 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
   </div>
 }
 
+function OverdueDot() {
+  return <span className="af-overdue-dot" role="img" aria-label="Versement en retard" title="Versement en retard" />
+}
+
 function Drivers(actions: Actions) {
-  const { point: p, page, go } = actions
+  const { point: p, page, go, reminders } = actions
+  const overdueIds = new Set(reminders.map(d => d.driverId))
   const debts = p.closure ? p.debts.filter(d => d.day === p.day) : []
   const supplements = debts.filter(d => d.lateDeliveries?.length || d.supplement)
   const missing = supplements.filter(item => !p.drivers.some(d => d.id === item.driverId))
@@ -369,7 +375,7 @@ function Drivers(actions: Actions) {
       <button className="af-link" onClick={() => go('Dettes')}>Voir les soldes actuels</button>
     </div>}
     {missing.map(d => <div key={d.driverId} className="af-drawer">
-      <h3>{d.driverName} · Hors bilan clôturé</h3>
+      <h3>{overdueIds.has(d.driverId) && <OverdueDot />}{d.driverName} · Hors bilan clôturé</h3>
       <Supplement debt={d} />
       <Records entries={d.entries} />
       {d.left > 0 && <button className="af-link" onClick={() => go('Dettes', { debt: debtKey(d) })}>Régler {money(d.left)}</button>}
@@ -383,7 +389,8 @@ function Drivers(actions: Actions) {
         const action = expanded ? 'Fermer' : !p.closure && d.left > 0 ? 'Saisir' : 'Détail'
         return <tbody key={d.id}>
           <tr className={'af-record' + (expanded ? ' af-active' : '')}>
-            <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">{d.name}
+            <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">
+              {overdueIds.has(d.id) && <OverdueDot />}{d.name}
               <small>{d.deliveries.length} livraison{d.deliveries.length > 1 ? 's locales' : ' locale'}</small>
               {supplement && <small className="af-amber">Après clôture + {money(supplement.supplement)}</small>}
             </div></div></td>
@@ -605,8 +612,7 @@ function alertsFor(p: Point) {
   return alerts
 }
 
-function Alerts({ point: p, go }: Actions) {
-  const reminders = driverReminders(p)
+function Alerts({ point: p, go, reminders }: Actions) {
   const alerts = alertsFor(p)
   return <section className="af-summary">
     {!alerts.length && !reminders.length && <div className="af-note af-ok">Aucune alerte à traiter.</div>}
@@ -879,7 +885,7 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
               {item === 'Alertes' && alerts > 0 && <span id="af-n-alert">{alerts}</span>}
             </button>)}
           </nav>
-          <View key={day + '-' + point.revision} point={point} page={page} go={go} save={save} />
+          <View key={day + '-' + point.revision} point={point} reminders={reminders} page={page} go={go} save={save} />
         </fieldset>
         <div id="af-info" role="status">{saving ? 'Enregistrement…' : tab === 'Caisse' ? 'Mouvements classés par date de caisse.'
           : tab === 'Alertes' ? 'Alertes internes uniquement · Aucun message envoyé.'
