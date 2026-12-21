@@ -92,14 +92,18 @@
   transition:border-color .15s,box-shadow .15s;
 }
 .call-card:hover {border-color:#bfcecc; box-shadow:0 5px 16px #1b3d3708}
-.call-card[data-selected=true] {border-color:var(--ag-teal); box-shadow:0 0 0 1px var(--ag-teal); background:#f7fffb}
+.call-card[data-payment-pending=true] {background:#fff1d6; border-color:#efbf68}
+.call-card[data-payment-pending=true]:where(:hover) {border-color:#d48b1b}
+.call-card[data-payment-pending=true] .call-price {border-color:#eed4a4}
+.call-card[data-selected=true] {border-color:var(--ag-teal); box-shadow:0 0 0 1px var(--ag-teal)}
+.call-card[data-selected=true]:not([data-payment-pending=true]) {background:#f7fffb}
 .ag-calls .call-tags {gap:5px; min-height:22px}
 .ag-calls .call-tags > span {gap:4px; border-radius:7px; padding:4px 7px; line-height:1.25; font-size:11px; font-weight:750}
 .call-tags .is-new {color:#31557d; background:#e2efff}
 .call-tags .is-call, .call-tags .is-ret {color:#574584; background:#eee9ff}
 .call-tags .is-priority {background:#e0fba0; color:#344814}
 .call-tags .is-wa {color:#116345; background:#d8f7e9}
-.call-tags .is-waiting {background:#ffedce; color:#824a00}
+.call-tags .is-waiting {background:#ffcf75; color:#633500}
 .call-client > div, .call-client p {min-width:0}
 .call-client h2 {font-size:16px; font-weight:800; letter-spacing:-.02em; margin-bottom:3px}
 .call-client h2, .call-client p span, .call-card footer span {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}

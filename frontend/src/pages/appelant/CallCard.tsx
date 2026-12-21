@@ -17,7 +17,8 @@ export function CallCard({ order, selected, toggle, edit, process, schedule }: C
   const initials = order.clientNom?.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('').toUpperCase();
   const location = [order.clientVille, order.clientAdresse].filter(Boolean).join(' · ');
   return (
-    <article className="call-card" aria-label={order.clientNom + ' · ' + order.orderReference} data-selected={selected}>
+    <article className="call-card" aria-label={order.clientNom + ' · ' + order.orderReference}
+      data-selected={selected} data-payment-pending={order.enAttentePaiement}>
       <div className="call-tags">
         {toggle && <input type="checkbox" checked={selected} onChange={toggle}
           aria-label={'Sélectionner la commande ' + order.orderReference + ' de ' + order.clientNom} />}
