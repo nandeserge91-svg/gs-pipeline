@@ -5,7 +5,6 @@ import type {
   User,
   Order
 } from '@/types';
-import { clearAuthToken, getAuthToken } from './authStorage';
 
 const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
 const API_URL = baseUrl.endsWith('/api') ? baseUrl : `${baseUrl}/api`;
@@ -18,36 +17,15 @@ export const api = axios.create({
   },
 });
 
-// Intercepteur pour ajouter le token à chaque requête
-api.interceptors.request.use((config) => {
-  const token = getAuthToken();
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
-
-// Intercepteur pour gérer les erreurs d'authentification
-api.interceptors.response.use(
-  (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      clearAuthToken();
-      window.location.href = '/login';
-    }
-    return Promise.reject(error);
-  }
-);
-
 // Auth API
 export const authApi = {
   login: async (credentials: LoginCredentials): Promise<AuthResponse> => {
-    const { data } = await api.post('/auth/login', credentials);
+    const { data } = await api.post('/auth/login', { ...credentials, session: 'day' });
     return data;
   },
 
   getCurrentUser: async (): Promise<{ user: User }> => {
-    const { data } = await api.get('/auth/me');
+    const { data } = await api.get('/auth/me', { timeout: 15000 });
     return data;
   },
 };

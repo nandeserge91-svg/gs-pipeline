@@ -92,6 +92,10 @@ export default function Login() {
               )}
             </button>
           </form>
+          <p className="mt-5 text-xs leading-5 text-gray-600">
+            La session reste ouverte dans ce navigateur jusqu’à minuit, heure d’Abidjan.
+            Sur un poste partagé, pensez à vous déconnecter.
+          </p>
         </div>
       </div>
     </div>

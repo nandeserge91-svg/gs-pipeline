@@ -183,7 +183,7 @@ npx prisma format
 ## 📝 Notes
 
 - Les mots de passe sont hashés avec bcrypt
-- Les tokens JWT expirent après 24h
+- Le site envoie `session: "day"` à la connexion. Le JWT expire au prochain minuit à Abidjan. Les autres clients conservent une durée de 24 h par défaut.
 - Les statistiques sont calculées automatiquement lors des changements de statut
 - L'historique complet des changements de statut est conservé
 

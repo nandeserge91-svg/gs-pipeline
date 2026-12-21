@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { body, validationResult } from 'express-validator';
 import { authenticate } from '../middlewares/auth.middleware.js';
+import { formatYmdInAppTz, startOfNextAppDay } from '../utils/appDayBounds.js';
 import prisma from '../config/prisma.js';
 
 const router = express.Router();
@@ -48,12 +49,14 @@ router.post('/login', [
       return res.status(401).json({ error: 'Email ou mot de passe incorrect.' });
     }
 
-    // Générer le token JWT
-    const token = jwt.sign(
-      { userId: user.id, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h' }
-    );
+    // Le site demande une session jusqu'à minuit à Abidjan. Les autres clients
+    // conservent 24 heures à compter du même instant d'émission.
+    const now = Date.now();
+    const iat = Math.floor(now / 1000);
+    const exp = req.body.session === 'day'
+      ? startOfNextAppDay(formatYmdInAppTz(new Date(now))).getTime() / 1000
+      : iat + 24 * 60 * 60;
+    const token = jwt.sign({ userId: user.id, role: user.role, iat, exp }, process.env.JWT_SECRET);
 
     res.json({
       token,

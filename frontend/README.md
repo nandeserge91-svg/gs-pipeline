@@ -101,7 +101,9 @@ src/
 
 ## 🔐 Authentification
 
-L'authentification utilise JWT. Le token est stocké dans `localStorage` et automatiquement ajouté aux requêtes API via un intercepteur Axios.
+La connexion est valable jusqu'à minuit à Abidjan. Les onglets du même site et du même profil de navigateur partagent le JWT dans `localStorage` sous la clé `afgestion.session.v1`. À chaque ouverture, l'application vérifie le compte auprès de `/auth/me`. Une panne réseau permet de réessayer sans saisir le mot de passe.
+
+Sur un poste partagé, utilisez **Déconnexion** avant de laisser la place à quelqu'un d'autre. Cela déconnecte tous les onglets du site dans ce profil. Fermer un onglet seul conserve la session du jour.
 
 ## 🎯 Fonctionnalités clés
 

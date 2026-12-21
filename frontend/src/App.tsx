@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
-import { useAuthStore } from './store/authStore';
+import { useAuthStore, watchSession } from './store/authStore';
 import Login from './pages/Login';
 import AdminDashboard from './pages/admin/Dashboard';
 import GestionnaireDashboard from './pages/gestionnaire/Dashboard';
@@ -11,17 +12,33 @@ import LivreurDashboard from './pages/livreur/Dashboard';
 import Layout from './components/Layout';
 
 function App() {
-  const { isAuthenticated, isLoading, loadUser, user } = useAuthStore();
+  const { isAuthenticated, isLoading, restoreFailed, loadUser, logout, user } = useAuthStore();
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    loadUser();
-  }, [loadUser]);
+  useEffect(() => watchSession(() => queryClient.clear()), [queryClient]);
 
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
       </div>
+    );
+  }
+
+  if (restoreFailed) {
+    return (
+      <main className="min-h-screen flex items-center justify-center p-4">
+        <section className="max-w-md rounded-3xl bg-white border border-[#e0e8e6] p-7 shadow-sm">
+          <h1 className="text-xl font-extrabold">Serveur momentanément indisponible</h1>
+          <p role="status" className="my-4 text-sm text-gray-600">
+            Votre session est conservée. Vérifiez votre connexion Internet et réessayez.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <button className="btn btn-primary" onClick={() => void loadUser()}>Réessayer</button>
+            <button className="btn btn-secondary" onClick={logout}>Déconnexion</button>
+          </div>
+        </section>
+      </main>
     );
   }
 
