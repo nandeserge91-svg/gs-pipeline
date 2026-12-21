@@ -32,7 +32,7 @@ interface PaymentCount {
 }
 export interface CallerPayments {
   expedition: PaymentCount
-  express: PaymentCount
+  express: PaymentCount & { unitAmount?: number }
   total: number
   items: { ref: string; type: 'EXPEDITION' | 'EXPRESS'; amount: number; at: string }[]
 }
@@ -48,6 +48,13 @@ export interface DailyCaller {
   remaining?: number
   history: {id: number; amount: number; actor: string; createdAt: string}[]
 }
+
+// Les anciennes clôtures ne précisent aucun forfait. Leurs montants restent figés.
+export function expressUnitAmount(callers: DailyCaller[]) {
+  const unit = callers[0]?.payments?.express.unitAmount
+  return unit && callers.every(c => c.payments?.express.unitAmount === unit) ? unit : undefined
+}
+
 export interface DailyDriver {
   id: number
   name: string

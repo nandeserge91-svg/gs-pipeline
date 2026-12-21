@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { ChevronDown, History } from 'lucide-react'
-import { dailyPointApi, type DailyCaller } from './dailyPointApi'
+import { dailyPointApi, expressUnitAmount, type DailyCaller } from './dailyPointApi'
 import './DailyCallers.css'
 
 type Props = {
@@ -59,13 +59,13 @@ function Balance({ caller }: { caller: DailyCaller }) {
 
 function PaymentDetails({ payments, readOnly }: { payments: Payments; readOnly: boolean }) {
   return <details className="af-caller-items" open={readOnly}>
-    <summary>Détail des colis ({payments.items.length})</summary>
+    <summary>Détail du dû par colis ({payments.items.length})</summary>
     <ol>
       {payments.items.map((item, index) => <li key={item.ref + '-' + index}>
         <time dateTime={item.at} title={timestamp.format(new Date(item.at))}>{hour.format(new Date(item.at))}</time>
-        <span>{item.type === 'EXPEDITION' ? 'Expédition' : 'Express'}</span>
+        <span>{item.type === 'EXPEDITION' ? 'Expédition' : express}</span>
         <strong>{item.ref}</strong>
-        <b>{money(item.amount)}</b>
+        <b>{item.type === 'EXPRESS' && payments.express.unitAmount != null && 'Forfait '}{money(item.amount)}</b>
       </li>)}
     </ol>
   </details>
@@ -150,18 +150,19 @@ export default function DailyCallers({ day, callers, canWrite, save }: Props) {
   const [reportFor, setReportFor] = useState<number | null>(null)
   if (!callers.length) return <div className="af-empty">Aucun appelant pour le {date.format(new Date(day))}.</div>
   const cumulative = callers.some(caller => caller.due != null)
+  const unit = expressUnitAmount(callers)
   const balanceLabel = cumulative ? 'Reste à remettre' : 'Écart'
   return <>
     <p className="af-caller-help">
-      <span>Un colis par commande. Pour Express, seul l’acompte est compté.</span>
-      <span>{cumulative ? 'Le versement doit couvrir le dû cumulé, report inclus.' : 'Écart = reçu en caisse − total du jour'}</span>
+      <span>Un colis par commande.{unit != null && <> Le dû inclut un forfait de <strong>{money(unit)} par colis Express</strong>. L’acompte client reste inchangé.</>}</span>
+      <span>{cumulative ? 'Le versement doit couvrir le dû cumulé, report inclus.' : 'Écart = reçu en caisse − dû du jour'}</span>
     </p>
-    <table className={`af-table af-callers${cumulative ? ' af-cumulative' : ''}`} aria-label="Encaissements par appelant en FCFA">
+    <table className={`af-table af-callers${cumulative ? ' af-cumulative' : ''}`} aria-label="Montants dus et reçus par appelant en FCFA">
       <thead><tr>
         <th scope="col">Appelant</th>
         <th scope="col">{expedition}</th>
         <th scope="col">{express}</th>
-        <th scope="col">Total du jour</th>
+        <th scope="col">Dû du jour</th>
         {cumulative && <th scope="col">Dû cumulé</th>}
         <th scope="col">Reçu en caisse</th>
         <th scope="col">{balanceLabel}</th>
@@ -192,7 +193,7 @@ export default function DailyCallers({ day, callers, canWrite, save }: Props) {
             </td>
             <PaymentCount label={expedition} payment={payments?.expedition} />
             <PaymentCount label={express} payment={payments?.express} />
-            <td data-col="Total du jour"><b>{payments ? money(payments.total) : '—'}</b></td>
+            <td data-col="Dû du jour"><b>{payments ? money(payments.total) : '—'}</b></td>
             {cumulative && <td data-col="Dû cumulé" className="af-caller-due">
               <b>{due != null ? money(due) : '—'}</b>
               {carryIn != null && (carryDays?.length

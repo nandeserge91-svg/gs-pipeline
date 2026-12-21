@@ -6,7 +6,7 @@ import { useAuthStore } from '@/store/authStore'
 import { BellRing, Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck, Zap, Wallet } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
-  dailyPointApi, entryLabels, paymentModes,
+  dailyPointApi, entryLabels, expressUnitAmount, paymentModes,
   type DailyPoint as Point, type DailyDriver, type DailyEntry, type Debt, type EntryKind, type DailyCaller,
 } from './dailyPointApi'
 import './DailyPoint.css'
@@ -433,7 +433,7 @@ function CallerBalances({ callers }: { callers: DailyCaller[] }) {
       Depuis le 20 déc. 2026
     </Metric>
     <Metric label="Dû cumulé" value={due}>
-      Report + total du jour
+      Report + dû du jour
     </Metric>
     <Metric label="Reste à recevoir" value={left} tone={unpaid ? 'af-amber' : 'af-green'}>
       {unpaid ? `${unpaid} appelant${unpaid > 1 ? 's' : ''}` : 'Tout est réglé'}
@@ -448,13 +448,15 @@ function CallerMetrics({ callers }: { callers: DailyCaller[] }) {
   const known = payments.length === callers.length
   const shipments = total(payments, p => p.expedition.count)
   const express = total(payments, p => p.express.count)
+  const unit = expressUnitAmount(callers)
   const parcels = (count: number) => known ? fmt(count) + ' colis' : 'Détail indisponible'
-  return <><section className="af-logistics af-caller-metrics" aria-label="Paiements des appelants">
+  return <><section className="af-logistics af-caller-metrics" aria-label="Montants dus et reçus des appelants">
     <div><span><Truck size={16} />Expédition 100 %</span>
       <b>{known ? money(total(payments, p => p.expedition.amount)) : '—'}</b><small>{parcels(shipments)}</small></div>
     <div><span><Zap size={16} />Express 10 %</span>
-      <b>{known ? money(total(payments, p => p.express.amount)) : '—'}</b><small>{parcels(express)}</small></div>
-    <div><span><PackageCheck size={16} />Total du jour</span>
+      <b>{known ? money(total(payments, p => p.express.amount)) : '—'}</b>
+      <small>{parcels(express)}{unit != null && ` × ${money(unit)}`}</small></div>
+    <div><span><PackageCheck size={16} />Dû du jour</span>
       <b>{known ? money(total(payments, p => p.total)) : '—'}</b><small>{parcels(shipments + express)}</small></div>
     <div className="af-rate"><span><Wallet size={16} />Reçu en caisse</span>
       <b>{money(total(callers, c => c.amount))}</b><small>{recorded} saisie{recorded > 1 && 's'} sur {callers.length}</small></div>
@@ -826,7 +828,7 @@ export default function DailyPoint() {
         <div><h1>Point journalier</h1>
           <div className="af-muted" id="af-description">
             {point && !error && <>
-              {historical ? 'Historique des livraisons' : tab === 'Appelants' ? 'Encaissements des appelants' : <DriverCount point={point} />}
+              {historical ? 'Historique des livraisons' : tab === 'Appelants' ? 'Versements des appelants' : <DriverCount point={point} />}
               <span className={'af-pill ' + (point.closure ? 'af-done' : 'af-blue')}>{historical ? 'Lecture seule' : point.closure ? 'Clôturée' : 'Ouverte'}</span>
             </>}
           </div>

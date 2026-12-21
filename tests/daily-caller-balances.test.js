@@ -1,11 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeCarry } from '../services/daily-caller-balances.service.js';
+import { computeCarry, loadCallerBalances } from '../services/daily-caller-balances.service.js';
 
 const row = (day, billed, received = 0, callerId = 1) => ({ day, callerId, billed, received });
 const sunday = '2026-12-20';
 const monday = '2026-12-21';
 const tuesday = '2026-12-22';
+
+test('Express à 1 000 F par colis validé, avec reports ouverts et clôture à l’ancien tarif', async () => {
+  const express = (day, amount) => ({
+    newStatus: 'EXPRESS', changedBy: 1, createdAt: new Date(day + 'T12:00:00Z'),
+    comment: `EXPRESS - Acompte: ${amount} FCFA via Wave`,
+  });
+  const tx = {
+    $queryRaw: async () => [row(sunday, 1500, 1000)],
+    dailyCallerTotal: { findMany: async () => [{ day: monday, callerId: 1, amount: 800 }] },
+    order: { findMany: async () => [
+      { orderReference: 'A', statusHistory: [express(sunday, 1500), express(tuesday, 1500)] },
+      { orderReference: 'B', statusHistory: [express(monday, 800)] },
+      { orderReference: 'C', statusHistory: [express(tuesday, 800), express(tuesday, 800)] },
+      { orderReference: 'D', statusHistory: [express(tuesday, 2500)] },
+      { orderReference: 'E', statusHistory: [express(tuesday, 0)] },
+    ] },
+  };
+  const { payments, balances } = await loadCallerBalances(tx, tuesday);
+  const today = payments.get(1);
+  assert.deepEqual(today.express, { count: 2, amount: 2000, unitAmount: 1000 });
+  assert.deepEqual(today.items.map(i => [i.ref, i.amount]), [['C', 1000], ['D', 1000]]);
+  assert.equal(today.total, 2000);
+  // Les 800 F reçus lundi soldent les 500 F de dimanche, puis 300 F du forfait de lundi.
+  assert.deepEqual(balances.get(1), {
+    carryIn: 700, carryDays: [{ day: monday, amount: 700 }],
+  });
+});
 
 test('le cumul commence le dimanche 20 et s’arrête à la veille de la date choisie', () => {
   const entries = [

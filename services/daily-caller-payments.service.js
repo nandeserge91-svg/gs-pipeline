@@ -1,5 +1,8 @@
 import { formatYmdInAppTz, startOfAppDay, startOfNextAppDay } from '../utils/appDayBounds.js';
 
+// Forfait du point appelant, indépendant de l'acompte effectivement payé par le client.
+const expressPerParcel = 1000;
+
 // Les routes d'encaissement consignent le montant réel avant que le retrait
 // Express ne modifie montantPaye. Une assignation peut aussi porter le statut
 // EXPRESS, mais n'a pas ce libellé d'encaissement.
@@ -16,7 +19,7 @@ const paymentFilter = {
 export function emptyPayments() {
   return {
     expedition: { count: 0, amount: 0 },
-    express: { count: 0, amount: 0 },
+    express: { count: 0, amount: 0, unitAmount: expressPerParcel },
     total: 0, items: [],
   };
 }
@@ -63,7 +66,9 @@ export async function paymentsByCaller(tx, day, from = day, closedDays = new Set
     if (!event) continue;
     const date = formatYmdInAppTz(event.createdAt);
     if (date < from || date > day || closedDays.has(date)) continue;
-    const { amount } = event;
+    // Une commande validée compte pour un colis, même si elle contient plusieurs articles.
+    // Appliquer le même tarif au dû du jour et aux reports des journées ouvertes.
+    const amount = event.newStatus === 'EXPRESS' ? expressPerParcel : event.amount;
     if (date < day) {
       past.push({ day: date, callerId: event.changedBy, billed: amount });
       continue;

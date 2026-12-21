@@ -206,14 +206,14 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   assert.deepEqual(await sheet(admin), overview);
   assert.equal(row(overview, manager), undefined);
   assert.deepEqual(row(overview, first).payments, {
-    expedition: { count: 0, amount: 0 }, express: { count: 0, amount: 0 }, total: 0, items: []
+    expedition: { count: 0, amount: 0 }, express: { count: 0, amount: 0, unitAmount: 1000 }, total: 0, items: []
   });
   const payments = row(overview, second).payments;
   assert.deepEqual(payments, {
-    expedition: { count: 1, amount: 15000 }, express: { count: 1, amount: 800 }, total: 15800,
+    expedition: { count: 1, amount: 15000 }, express: { count: 1, amount: 1000, unitAmount: 1000 }, total: 16000,
     items: [
       { ref: shipping, type: 'EXPEDITION', amount: 15000, at: at('00:00:00').toISOString() },
-      { ref: express, type: 'EXPRESS', amount: 800, at: at('08:00:00').toISOString() }
+      { ref: express, type: 'EXPRESS', amount: 1000, at: at('08:00:00').toISOString() }
     ]
   });
   assert.doesNotMatch(JSON.stringify(overview), /clientNom|clientTelephone|TEST-PRIVE|0000000000|comment|referencePayment/i);
@@ -229,7 +229,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const previous = await sheet(manager, 200, previousDay);
   for (const user of [first, second]) balance(row(previous, user), 0, 15000, 15000);
   balance(row(overview, first), 15000, 15000, 15000 - current.amount);
-  balance(row(overview, second), 15000, 30800, 25800);
+  balance(row(overview, second), 15000, 31000, 26000);
   assert.deepEqual(await record(admin, earlier), earlierReceipt);
 
   // Le 19, la règle porte sur les paiements du jour même sans champ carryIn.
@@ -249,7 +249,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   }));
   const excess = await settle(18000);
   balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 0);
-  balance(row(await sheet(manager), second), 0, 15800, 10800);
+  balance(row(await sheet(manager), second), 0, 16000, 11000);
   await record(manager, entry({ day: previousDay, callerId: second.id, amount: 7000, previousId: excess.id }), 400);
   // Reconstituer une ancienne correction partielle, désormais refusée par l'API.
   const partial = await db.dailyCallerTotal.create({ data: {
@@ -260,42 +260,48 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
     callerId: second.id, previousId: earlierReceipt.id, expectedCarryIn: 0, amount: 0
   }), 409);
   await record(admin, entry({ callerId: second.id, previousId: zero.id, amount: 0 }), 409);
-  await record(manager, entry({ callerId: second.id, previousId: earlierReceipt.id, amount: 23799 }), 400);
+  await record(manager, entry({ callerId: second.id, previousId: earlierReceipt.id, amount: 23999 }), 400);
   await record(admin, entry({ previousId: current.history[0].id, amount: 14999 }), 400);
   balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 8000);
   const revised = await point();
   assert.deepEqual(await point(manager), revised);
   assert.deepEqual(revised.callers, (await sheet(manager)).callers);
   assert.deepEqual(row(revised, first), row(overview, first));
-  balance(row(revised, second), 8000, 23800, 18800);
+  balance(row(revised, second), 8000, 24000, 19000);
   assert.deepEqual(row(revised, second).history, row(overview, second).history);
   assert.deepEqual([revised.callerTotal, revised.net, revised.cash], [manual.callerTotal, manual.net, manual.cash]);
 
-  // Nouveau versement et corrections avec 15 000 de report et 800 du jour.
+  // Un colis Express de trois articles ajoute 1 000 F au report du 20, quel que
+  // soit l'acompte. Le 21, un autre colis Express ajoute à nouveau 1 000 F.
+  await parcel([event(new Date('2026-12-20T09:00:00Z'), 'EXPRESS',
+    'EXPRESS - Acompte: 2500 FCFA via Wave | Restant: 22500 FCFA | Agence: Test', third)],
+    { deliveryType: 'EXPRESS', status: 'EXPRESS', montant: 25000, montantPaye: 2500, montantRestant: 22500 });
   await parcel([paid(new Date('2026-12-20T12:00:00Z'), third)]);
+  const priorExpress = row(await sheet(admin, 200, previousDay), third);
+  assert.deepEqual(priorExpress.payments.express, { count: 1, amount: 1000, unitAmount: 1000 });
   const opened = row(await sheet(admin), third);
-  balance(opened, 15000, 15000, 15000);
+  balance(opened, 16000, 16000, 16000);
   await parcel([event(at('14:00:00'), 'EXPRESS', 'EXPRESS - Acompte: 800 FCFA via Wave | Restant: 9200 FCFA | Agence: Test', third)],
     { deliveryType: 'EXPRESS', status: 'EXPRESS', montant: 10000, montantPaye: 800, montantRestant: 9200 });
   const refreshed = row(await sheet(manager), third);
-  balance(refreshed, 15000, 15800, 15800);
+  balance(refreshed, 16000, 17000, 17000);
   const cumulative = (amount, previousId = null) => entry({
     callerId: third.id, expectedCarryIn: opened.carryIn, expectedDue: refreshed.due, amount, previousId
   });
   // Le nouveau paiement invalide le formulaire même si la somme proposée suffit.
-  await record(admin, { ...cumulative(15800), expectedDue: opened.due }, 409);
+  await record(admin, { ...cumulative(17000), expectedDue: opened.due }, 409);
   for (const user of [admin, manager]) {
     await record(user, cumulative(0), 400);
-    await record(user, cumulative(15799), 400);
+    await record(user, cumulative(16999), 400);
   }
-  const full = await record(admin, cumulative(15800));
+  const full = await record(admin, cumulative(17000));
   await record(admin, cumulative(0, full.id), 400);
-  await record(manager, cumulative(15799, full.id), 400);
-  const higher = await record(manager, cumulative(15801, full.id));
+  await record(manager, cumulative(16999, full.id), 400);
+  const higher = await record(manager, cumulative(17001, full.id));
   const settled = row(await sheet(other), third);
-  balance(settled, 15000, 15800, 0);
+  balance(settled, 16000, 17000, 0);
   assert.deepEqual(settled.history.map(h => h.id), [higher.id, full.id]);
-  assert.equal(settled.amount, 15801);
+  assert.equal(settled.amount, 17001);
 
   await setActive(first, false);
   const disabled = row(await sheet(manager), first);
@@ -323,7 +329,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   await parcel([paid(at('16:00:00'))]);
   const closed = await sheet(other);
   assert.equal(closed.closed, true);
-  balance(row(closed, second), 8000, 23800, 18800);
+  balance(row(closed, second), 8000, 24000, 19000);
   assert.deepEqual(row(closed, second).payments, payments);
   assert.deepEqual(closed.callers, final.callers);
   const archived = await point();
@@ -343,9 +349,9 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const next = await db.$transaction(tx => readCallerSheet(tx, '2026-12-22', '2026-12-22'));
   const carryOnly = row(next, second);
   assert.equal(carryOnly.active, false);
-  assert.deepEqual(carryOnly.carryDays, [{ day, amount: 10800 }]);
+  assert.deepEqual(carryOnly.carryDays, [{ day, amount: 11000 }]);
   assert.deepEqual([carryOnly.carryIn, carryOnly.due, carryOnly.remaining, carryOnly.amount, carryOnly.payments.total],
-    [10800, 10800, 10800, 0, 0]);
+    [11000, 11000, 11000, 0, 0]);
 
   // Simuler une archive sans appelants en remplaçant uniquement notre instantané fictif.
   const legacy = await db.dailyClosure.updateMany({ where: { day, actorId: admin.id }, data: {
