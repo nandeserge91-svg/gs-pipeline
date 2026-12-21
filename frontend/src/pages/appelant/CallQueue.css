@@ -1,0 +1,233 @@
+.ag-calls {
+  container: calls / inline-size;
+  --call-gap: clamp(12px, 1.4cqw, 20px);
+  color: var(--ag-ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ag-calls :is(.call-heading, .call-heading-actions, .call-toolbar, .call-search, .call-switch, .call-bulk,
+  .call-select-all, .call-tags, .call-tags > span, .call-client, .call-client p, .call-tel, .call-product,
+  .call-price, .call-price > div, .call-next, .call-card footer, .call-paging, .call-paging > div, .call-note),
+.call-modal :is(header, .call-modal-actions, .call-overview > div) {
+  display:flex;
+  align-items:center;
+  gap:10px;
+}
+.ag-calls :is(.call-heading-actions, .call-next, .call-bulk, .call-paging, .call-modal, .call-price) button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+}
+.ag-calls :is(.call-heading, .call-price, .call-card footer, .call-paging) {justify-content:space-between}
+.ag-calls :is(.call-heading, .call-toolbar, .call-bulk, .call-tags, .call-paging) {flex-wrap:wrap}
+.ag-calls svg {flex-shrink:0}
+.ag-calls button:disabled {cursor:not-allowed; opacity:.5}
+.ag-calls button:focus-visible, .ag-calls a:focus-visible {outline:3px solid var(--ag-teal); outline-offset:2px}
+.call-heading {margin-bottom:19px}
+.call-heading h1 {font-size:clamp(25px,2.5vw,34px); font-weight:800; letter-spacing:-.045em}
+.call-heading p, .call-updated, .call-paging {color:var(--ag-muted); font-size:13px; font-weight:600}
+.call-heading p {margin-top:4px}
+.call-updated {font-size:12px; margin-right:4px}
+.call-heading-actions .btn {min-height:43px}
+.call-heading-actions .call-refresh {width:43px; padding:0}
+.call-metrics, .call-grid {display:grid; gap:var(--call-gap)}
+.call-metrics {grid-template-columns:repeat(4, minmax(0,1fr))}
+.call-metrics > div {
+  background:var(--ag-lilac);
+  border-radius:16px;
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  align-items:flex-start;
+  padding:clamp(14px,1.6cqw,21px);
+  gap:10px;
+}
+.call-metrics > div:nth-child(2) {background:var(--ag-sky)}
+.call-metrics > div:nth-child(3) {background:var(--ag-mint)}
+.call-metrics > div:nth-child(4) {background:var(--ag-teal); color:#fff}
+.call-metrics span {display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; line-height:1.3}
+.call-metrics svg {box-sizing:content-box; padding:6px; border-radius:50%; background:#ffffff66}
+.call-metrics > div:nth-child(4) svg {color:var(--ag-ink); background:var(--ag-lime)}
+.call-metrics strong {font-size:clamp(26px,3cqw,36px); line-height:1.1; font-weight:800; letter-spacing:-.04em}
+.call-filters, .call-paging, .call-card, .call-empty {
+  border-radius:17px;
+  border:1px solid var(--ag-line);
+  background:#fff;
+}
+.call-filters {margin:var(--call-gap) 0; padding:13px 15px}
+.call-search {flex:1 1 240px; min-width:0; color:var(--ag-muted); background:var(--ag-bg); padding:0 13px; border-radius:11px}
+.call-search:focus-within {box-shadow:0 0 0 2px var(--ag-teal)}
+.call-search input {flex:1; width:100%; min-width:0; height:43px; background:none; outline:none; color:var(--ag-ink)}
+.call-search input::placeholder {color:#637270}
+.ag-calls .call-switch {gap:3px; padding:4px; background:var(--ag-bg); border-radius:12px}
+.call-switch button, .call-bulk button, .call-paging button {
+  min-height:35px;
+  padding:7px 13px;
+  color:var(--ag-muted);
+  border-radius:9px;
+  font-size:13px;
+  font-weight:700;
+  white-space:nowrap;
+}
+.call-switch button:hover {color:var(--ag-ink); background:#fff}
+.call-switch button[aria-pressed=true] {background:var(--ag-ink); color:white}
+.ag-calls .call-select-all {gap:8px; cursor:pointer; font-size:13px; font-weight:650; margin:0 6px; min-height:36px}
+.ag-calls input[type=checkbox] {width:17px; height:17px; flex-shrink:0; accent-color:var(--ag-teal); cursor:pointer; margin-right:3px}
+.ag-calls .call-bulk {border-top:1px solid var(--ag-line); padding-top:12px; margin-top:12px; gap:8px}
+.call-bulk strong {font-size:13px}
+.call-bulk button {background:var(--ag-bg); color:var(--ag-ink)}
+.call-bulk .call-unselect {margin-right:auto; color:var(--ag-teal); background:none}
+.call-bulk button:hover, .call-paging button:enabled:hover {background:#e1f3f0}
+.ag-calls button.call-remove {color:#a42937; background:#ffeaed}
+.ag-calls button.call-remove:hover {background:#ffd7dc}
+.call-empty {display:grid; gap:12px; justify-items:center; color:var(--ag-muted); padding:50px 10px}
+.call-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,298px),1fr))}
+.call-card {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  min-width:0;
+  padding:17px;
+  transition:border-color .15s,box-shadow .15s;
+}
+.call-card:hover {border-color:#bfcecc; box-shadow:0 5px 16px #1b3d3708}
+.call-card[data-selected=true] {border-color:var(--ag-teal); box-shadow:0 0 0 1px var(--ag-teal); background:#f7fffb}
+.ag-calls .call-tags {gap:5px; min-height:22px}
+.ag-calls .call-tags > span {gap:4px; border-radius:7px; padding:4px 7px; line-height:1.25; font-size:11px; font-weight:750}
+.call-tags .is-new {color:#31557d; background:#e2efff}
+.call-tags .is-call, .call-tags .is-ret {color:#574584; background:#eee9ff}
+.call-tags .is-priority {background:#e0fba0; color:#344814}
+.call-tags .is-wa {color:#116345; background:#d8f7e9}
+.call-tags .is-waiting {background:#ffedce; color:#824a00}
+.call-client > div, .call-client p {min-width:0}
+.call-client h2 {font-size:16px; font-weight:800; letter-spacing:-.02em; margin-bottom:3px}
+.call-client h2, .call-client p span, .call-card footer span {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.ag-calls .call-client p {font-size:12px; color:var(--ag-muted); gap:4px}
+.call-initials {display:grid; place-items:center; flex:0 0 39px; height:39px; border-radius:50%; font-weight:800; font-size:13px; background:var(--ag-lilac); color:#44396f}
+.call-card:nth-child(4n+2) .call-initials {background:var(--ag-sky); color:#29486d}
+.call-card:nth-child(4n+3) .call-initials {background:var(--ag-mint); color:#155642}
+.call-card:nth-child(4n+4) .call-initials {background:#ffdfca; color:#764131}
+.ag-calls .call-tel {align-self:stretch; padding:9px 12px; min-height:39px; background:#f0f7f6; border-radius:10px; color:#08635f; font-size:15px; font-weight:750; overflow-wrap:anywhere}
+.call-tel:hover {background:#dbf1ed}
+.ag-calls .call-product, .ag-calls .call-note {align-items:flex-start; gap:8px; overflow-wrap:anywhere; font-size:13px}
+.call-product {font-weight:640}
+.call-product svg {color:var(--ag-muted); margin-top:2px}
+.call-note {color:#54457d; background:#f5f2ff; padding:7px 9px; border-radius:8px}
+.call-note svg {margin-top:2px}
+.call-product span,.call-note span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden}
+.call-price {margin-top:auto; flex-wrap:wrap; padding-top:9px; border-top:1px solid var(--ag-line)}
+.call-price strong {font-size:17px; font-weight:800; letter-spacing:-.02em}
+.ag-calls .call-price > div {gap:6px; min-height:32px; font-size:13px; color:var(--ag-muted)}
+.call-price b {color:var(--ag-ink)}
+.call-price button {width:32px; height:32px; border-radius:9px}
+.call-price button:hover {color:var(--ag-teal); background:#e3f5f1}
+.call-next .btn {font-size:13px; padding:8px 10px; flex:1; border-radius:10px}
+.call-next .btn-primary {flex:1.3}
+.call-card footer {font-size:11.5px; color:var(--ag-muted)}
+.call-card footer time {flex-shrink:0}
+.call-paging {margin-top:var(--call-gap); padding:13px 16px}
+.ag-calls .call-paging > div {gap:5px}
+.call-paging button {padding:6px 9px; background:var(--ag-bg)}
+.call-paging strong {padding-inline:7px; color:var(--ag-ink); font-size:13px}
+
+/* Fenêtres de la file d’appels */
+body:has(.call-modal[open]) {overflow:hidden}
+.call-modal {
+  margin:auto;
+  padding:0;
+  width:min(490px, calc(100% - 24px));
+  max-width:100%;
+  max-height:calc(100dvh - 32px);
+  border:0;
+  border-radius:20px;
+  background:white;
+  color:var(--ag-ink);
+  overflow-wrap:anywhere;
+  overscroll-behavior:contain;
+  box-shadow:0 16px 70px #19372f24;
+}
+.call-modal::backdrop {background:#14292575; backdrop-filter:blur(3px)}
+.call-modal header {position:sticky; top:0; z-index:1; background:var(--ag-teal); color:white; padding:15px 21px}
+.call-modal header h2 {font-size:19px; font-weight:800}
+.call-modal header span, .call-modal header button {display:grid; place-items:center; flex:0 0 35px; height:35px; border-radius:11px}
+.call-modal header span {color:var(--ag-ink); background:var(--ag-lime)}
+.call-modal header button {margin-left:auto; background:#ffffff14}
+.call-modal header button:hover {background:#ffffff33}
+.call-modal header button:focus-visible {outline-color:white}
+.call-modal-body {padding:20px; display:grid; gap:15px}
+.call-modal-body > * {min-width:0}
+.call-overview {border-radius:14px; padding:14px 16px; background:var(--ag-bg); font-size:13px}
+.call-overview h3 {font-size:16px; font-weight:800}
+.call-overview p {margin-top:4px; color:var(--ag-muted)}
+.call-overview a {display:inline-block; margin-top:6px; font-size:16px; color:#076562; font-weight:750}
+.call-overview > div {justify-content:space-between; margin-top:10px; padding-top:10px; border-top:1px solid #dbe6e3; flex-wrap:wrap}
+.call-overview strong {font-weight:800; white-space:nowrap}
+.call-overview .call-note {color:#54457d; background:#eae4ff; margin-top:10px}
+.call-field {display:grid; gap:6px; font-size:13px; font-weight:700}
+.call-field :is(input,textarea) {min-width:0; width:100%; max-width:100%; font-weight:500}
+.call-hint {color:var(--ag-muted); font-size:12px}
+.call-decisions {display:grid; gap:8px}
+.call-decisions h3 {font-size:13px; font-weight:700; margin:5px 0 1px}
+.call-modal .btn {padding:9px 12px; font-size:13px; min-height:42px; border-radius:10px}
+.call-modal .call-ship {background:#e0edff; color:#25496b}
+.call-modal .call-hold {background:#efeaff; color:#594780}
+.call-modal .call-express {background:#ffefcf; color:#7b510f}
+.call-decisions :is(.call-ship, .call-hold, .call-express):hover {filter:brightness(.96)}
+.call-alt {display:grid; grid-template-columns:1fr 1fr; gap:8px; border-top:1px solid var(--ag-line); padding-top:13px; margin-top:6px}
+.call-modal-actions {justify-content:flex-end; flex-wrap:wrap}
+.call-danger {color:#91343a; background:#ffedef; padding:13px; border-radius:12px; font-size:13px}
+
+@container calls (max-width:850px) {
+  .call-metrics > div {padding:13px}
+  .call-metrics span {font-size:12px; gap:6px}
+  .call-metrics svg {padding:4px}
+  .call-switch button {padding-inline:10px}
+  .call-toolbar .call-select-all {margin-inline:1px}
+}
+@container calls (max-width:722px) {
+  .call-metrics {grid-template-columns:1fr 1fr; gap:9px}
+  .call-metrics > div {display:flex; flex-direction:row; align-items:center; gap:5px}
+  .call-metrics strong {font-size:23px}
+  .call-heading-actions .call-updated {display:none}
+  .call-toolbar .call-search {flex:1 0 100%}
+  .call-switch {flex:1}
+  .call-switch button {flex:1}
+  .call-paging {justify-content:center}
+}
+@container calls (max-width:530px) {
+  .call-heading {margin-bottom:13px}
+  .call-heading h1 {font-size:23px}
+  .call-heading p {font-size:12px}
+  .ag-calls .call-heading-actions {gap:6px; flex-wrap:wrap}
+  .call-heading-actions .btn {font-size:12px; padding-inline:10px; min-height:42px}
+  .call-heading-actions .call-refresh {width:41px}
+  .call-metrics > div {flex-direction:column; align-items:stretch; padding:11px 12px; border-radius:14px; gap:6px}
+  .call-metrics span {font-size:12px}
+  .call-filters {padding:12px}
+  .call-search input {font-size:16px}
+  .ag-calls .call-toolbar {gap:9px}
+  .ag-calls .call-select-all {min-height:29px}
+  .call-switch button {min-height:37px; padding:8px; font-size:12px}
+  .call-bulk button {min-height:39px; font-size:12px; padding:7px 9px}
+  .call-card {padding:14px}
+  .call-card .call-price button {width:38px; height:36px; background:var(--ag-bg)}
+  .call-next .btn, .call-tel {min-height:44px}
+  .call-paging {padding:13px 6px}
+  .call-paging button {padding:6px; min-height:39px}
+  .call-paging strong {padding:0 3px; font-size:12px}
+  .call-modal .call-alt {grid-template-columns:1fr}
+  .call-modal-body {padding:15px}
+  .call-modal header {padding:13px 15px}
+  .call-modal .call-modal-actions button {flex:1 1 auto}
+}
+@container calls (max-width:345px) {
+  .call-heading > div:first-child {display:flex; align-items:baseline; gap:12px; flex-wrap:wrap}
+  .ag-calls .call-heading-actions {width:100%}
+  .call-heading-actions .btn-accent {flex:1}
+  .call-metrics > div {padding:10px}
+  .call-metrics span {font-size:11px}
+  .call-metrics svg {width:13px; height:13px}
+  .call-switch button {padding-inline:4px}
+  .call-price strong {font-size:16px}
+}

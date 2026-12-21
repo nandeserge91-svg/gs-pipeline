@@ -61,7 +61,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       status: 'A_APPELER', // Statut par défaut pour création manuelle
     }),
     onSuccess: () => {
-      toast.success('✅ Commande créée avec succès');
+      toast.success('Commande créée avec succès');
       // Invalider tous les caches de commandes pour rafraîchir toutes les listes
       queryClient.invalidateQueries({ queryKey: ['appelant-orders'] });
       queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
@@ -122,106 +122,115 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
   };
 
   return (
-    <div className="modal-overlay animate-fade-in">
-      <div className="modal-content bg-white rounded-3xl shadow-elegant-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto custom-scrollbar">
-        {/* Header avec gradient */}
-        <div className="sticky top-0 bg-gradient-to-r from-primary-600 to-purple-600 px-6 py-5 flex items-center justify-between rounded-t-3xl">
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-white/20 backdrop-blur-md rounded-2xl shadow-lg animate-float">
-              <Package className="w-7 h-7 text-white" />
-            </div>
-            <div>
-              <h2 className="text-2xl font-bold text-white drop-shadow-lg">Créer une commande</h2>
-              <p className="text-sm text-white/90">✨ Ajouter une nouvelle commande dans le système</p>
-            </div>
-          </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#112824]/50 p-2 sm:p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-order-title"
+        className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white text-[#182423] sm:max-h-[92dvh]"
+      >
+        <div className="flex shrink-0 items-center gap-3 bg-[#087876] px-4 py-3 text-white sm:px-6 sm:py-4">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#a6e9cb] text-[#182423]">
+            <Package size={21} aria-hidden="true" />
+          </span>
+          <h2 id="create-order-title" className="text-base font-bold sm:text-xl">Créer une commande</h2>
           <button
+            type="button"
             onClick={onClose}
-            className="p-2 hover:bg-white/20 rounded-xl transition-all duration-300 transform hover:scale-110 backdrop-blur-sm"
+            aria-label="Fermer"
+            className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl hover:bg-white/20 focus-visible:outline-white disabled:opacity-50"
           >
-            <X className="w-6 h-6 text-white" />
+            <X size={21} aria-hidden="true" />
           </button>
         </div>
 
-        {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-6 bg-gradient-to-br from-white to-gray-50">
+        <form onSubmit={handleSubmit} className="min-h-0 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-6">
           {/* Section Client */}
-          <div className="space-y-4 animate-slide-up">
-            <div className="flex items-center gap-3 text-gray-800 font-bold text-lg pb-2 border-b-2 border-primary-200">
-              <div className="p-2 bg-gradient-to-br from-primary-100 to-purple-100 rounded-xl">
-                <User className="w-5 h-5 text-primary-600" />
-              </div>
-              <span className="text-gradient">Informations Client</span>
-            </div>
+          <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+            <h3 className="col-span-full flex items-center gap-2 text-base font-bold">
+              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#a6e9cb]">
+                <User size={17} aria-hidden="true" />
+              </span>
+              Informations client
+            </h3>
 
             {/* Nom du client */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Nom complet <span className="text-red-500">*</span>
+              <label htmlFor="create-order-name" className="mb-1.5 block text-sm font-semibold">
+                Nom complet <span className="text-rose-700">*</span>
               </label>
               <input
+                id="create-order-name"
+                aria-required="true"
                 type="text"
                 value={formData.clientNom}
                 onChange={(e) => setFormData({ ...formData, clientNom: e.target.value })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="input"
                 placeholder="Ex: Kouassi Jean"
               />
             </div>
 
             {/* Téléphone */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Téléphone <span className="text-red-500">*</span>
+              <label htmlFor="create-order-phone" className="mb-1.5 block text-sm font-semibold">
+                Téléphone <span className="text-rose-700">*</span>
               </label>
               <div className="relative">
-                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                <Phone size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#596967]" />
                 <input
+                  id="create-order-phone"
+                  aria-required="true"
                   type="tel"
                   value={formData.clientTelephone}
                   onChange={(e) => setFormData({ ...formData, clientTelephone: e.target.value })}
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="input pl-10"
                   placeholder="Ex: 0712345678"
                 />
               </div>
             </div>
 
             {/* Ville/Commune */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Ville/Commune <span className="text-red-500">*</span>
+            <div className="col-span-full">
+              <label htmlFor="create-order-city" className="mb-1.5 block text-sm font-semibold">
+                Ville/Commune <span className="text-rose-700">*</span>
               </label>
               <div className="relative">
-                <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                <MapPin size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#596967]" />
                 <input
+                  id="create-order-city"
+                  aria-required="true"
+                  aria-describedby="create-order-city-help"
                   type="text"
                   value={formData.clientVille}
                   onChange={(e) => setFormData({ ...formData, clientVille: e.target.value })}
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  className="input pl-10"
                   placeholder="Ex: Abidjan - Yopougon"
                 />
               </div>
-              <p className="text-xs text-gray-500 mt-1">Saisissez la ville et la commune (ex: Abidjan - Yopougon)</p>
+              <p id="create-order-city-help" className="mt-1 text-xs text-[#596967]">Saisissez la ville et la commune (ex: Abidjan - Yopougon)</p>
             </div>
-          </div>
+          </section>
 
           {/* Section Produit */}
-          <div className="space-y-4 pt-4 border-t-2 border-gray-100 animate-slide-up">
-            <div className="flex items-center gap-3 text-gray-800 font-bold text-lg pb-2 border-b-2 border-success-200">
-              <div className="p-2 bg-gradient-to-br from-success-100 to-emerald-100 rounded-xl">
-                <ShoppingCart className="w-5 h-5 text-success-600" />
-              </div>
-              <span className="text-gradient-success">Informations Produit</span>
-            </div>
+          <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+            <h3 className="col-span-full flex items-center gap-2 text-base font-bold">
+              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#d9d1ff]">
+                <ShoppingCart size={17} aria-hidden="true" />
+              </span>
+              Informations produit
+            </h3>
 
             {/* Sélection du produit */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Produit <span className="text-red-500">*</span>
+            <div className="min-w-0">
+              <label htmlFor="create-order-product" className="mb-1.5 block text-sm font-semibold">
+                Produit <span className="text-rose-700">*</span>
               </label>
               <select
+                id="create-order-product"
+                aria-required="true"
                 value={formData.productId || ''}
                 onChange={(e) => handleProductChange(parseInt(e.target.value))}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="input"
               >
                 <option value="">Sélectionner un produit</option>
                 {products.map((product: any) => (
@@ -234,70 +243,53 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
 
             {/* Quantité */}
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-2">
-                Quantité <span className="text-red-500">*</span>
+              <label htmlFor="create-order-quantity" className="mb-1.5 block text-sm font-semibold">
+                Quantité <span className="text-rose-700">*</span>
               </label>
               <input
+                id="create-order-quantity"
+                aria-required="true"
                 type="number"
                 min="1"
                 value={formData.quantite}
                 onChange={(e) => setFormData({ ...formData, quantite: parseInt(e.target.value) || 1 })}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                className="input"
               />
             </div>
 
-            {/* Affichage du prix calculé avec animation */}
+            {/* Prix calculé */}
             {formData.productId && formData.quantite > 0 && formData.montant > 0 && (
-              <div className="bg-gradient-to-br from-blue-50 via-purple-50 to-pink-50 border-2 border-blue-200 rounded-2xl p-5 shadow-lg glow-primary animate-scale-in">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="p-2 bg-white rounded-xl shadow-md">
-                      <Package className="w-5 h-5 text-primary-600" />
-                    </div>
-                    <span className="text-sm font-bold text-gray-700">Montant Total</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-3xl font-black text-gradient animate-pulse-soft">
-                      {formData.montant.toLocaleString()}
-                    </span>
-                    <span className="text-xl font-bold text-primary-600 ml-1">FCFA</span>
-                  </div>
+              <div className="col-span-full rounded-2xl bg-[#e3f0ff] p-4" aria-live="polite">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <span className="text-sm font-semibold">Montant Total</span>
+                  <strong className="text-xl font-extrabold tabular-nums tracking-tight sm:text-2xl">
+                    {formData.montant.toLocaleString()}
+                    <span className="ml-1 text-sm">FCFA</span>
+                  </strong>
                 </div>
-                <div className="mt-3 flex items-center gap-2 bg-white/60 backdrop-blur-sm rounded-xl p-2">
-                  <span className="text-xs font-medium text-gray-600">
-                    ✨ Prix calculé automatiquement pour <span className="font-bold text-primary-600">{formData.quantite}</span> unité(s)
-                  </span>
-                </div>
+                <p className="mt-1 text-xs text-[#374b60]">
+                  Prix calculé automatiquement pour <strong>{formData.quantite}</strong> unité(s)
+                </p>
               </div>
             )}
-          </div>
+          </section>
 
-          {/* Actions avec gradient */}
-          <div className="flex gap-4 pt-6 border-t-2 border-gray-100">
+          {/* Actions */}
+          <div className="flex flex-col gap-2 border-t border-[#e0e8e6] pt-4 sm:flex-row sm:justify-end sm:gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 px-6 py-3 bg-white border-2 border-gray-300 text-gray-700 rounded-xl font-semibold hover:bg-gray-50 hover:border-gray-400 transition-all duration-300 transform hover:scale-105 shadow-md"
+              className="btn btn-secondary order-2 sm:order-1 sm:min-w-28"
               disabled={mutation.isPending}
             >
-              ❌ Annuler
+              Annuler
             </button>
             <button
               type="submit"
-              className="flex-1 px-6 py-3 bg-gradient-to-r from-success-500 to-success-600 text-white rounded-xl font-bold hover:from-success-600 hover:to-success-700 transition-all duration-300 transform hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-success-500/50 hover:shadow-xl hover:shadow-success-600/50"
+              className="btn btn-primary order-1 sm:order-2"
               disabled={mutation.isPending}
             >
-              {mutation.isPending ? (
-                <span className="flex items-center justify-center gap-2">
-                  <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24">
-                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none" />
-                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-                  </svg>
-                  Création...
-                </span>
-              ) : (
-                '✨ Créer la commande'
-              )}
+              {mutation.isPending ? 'Création...' : 'Créer la commande'}
             </button>
           </div>
         </form>
