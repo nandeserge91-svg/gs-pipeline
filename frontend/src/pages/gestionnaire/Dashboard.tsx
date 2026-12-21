@@ -27,7 +27,7 @@ export default function GestionnaireDashboard() {
       <Route path="expeditions" element={<ExpeditionsExpress />} />
       <Route path="express-agence" element={<ExpressAgence />} />
       <Route path="tournees" element={<Tournees />} />
-      <Route path="point-journalier" element={<DailyPoint callersOnly />} />
+      <Route path="point-journalier" element={<DailyPoint />} />
       <Route path="deliveries" element={<Deliveries />} />
       <Route path="livraisons-en-cours" element={<LiveraisonEnCours />} />
       <Route path="users" element={<Users />} />

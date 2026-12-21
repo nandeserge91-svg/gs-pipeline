@@ -48,13 +48,6 @@ export interface DailyCaller {
   remaining?: number
   history: {id: number; amount: number; actor: string; createdAt: string}[]
 }
-interface CallerSheet {
-  day: string
-  today: string
-  trackingFrom: string
-  closed: boolean
-  callers: DailyCaller[]
-}
 export interface DailyDriver {
   id: number
   name: string
@@ -133,9 +126,6 @@ export const dailyPointApi = {
   async get(day: string): Promise<DailyPoint> {
     const {data} = await api.get<DailyPoint>(path, {params: {day}})
     return {...data, callers: data.callers ?? [], callerTotal: data.callerTotal ?? 0}
-  },
-  async callers(day: string): Promise<CallerSheet> {
-    return (await api.get(path + '/callers', {params: {day}})).data
   },
   async setCaller(entry: {
     day: string; callerId: number; previousId: number | null; amount: number

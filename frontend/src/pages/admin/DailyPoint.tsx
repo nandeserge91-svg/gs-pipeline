@@ -740,54 +740,44 @@ function History({ point: p, go }: Pick<Actions, 'point' | 'go'>) {
   </section>
 }
 
-export default function DailyPoint({ callersOnly = false }: { callersOnly?: boolean }) {
+export default function DailyPoint() {
   const userId = useAuthStore(s => s.user?.id)
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState<Page>(() => {
     const date = params.get('date')
-    const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= (callersOnly ? '2026-12-19' : '2000-01-01') && date <= today()
+    const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= '2000-01-01' && date <= today()
       && Number.isFinite(Date.parse(date)) && shift(date, 0) === date
     const view = params.get('tab')
     return { day: valid ? date : shift(today(), -1),
-      tab: callersOnly || view === 'appelants' ? 'Appelants' : view === 'alertes' ? 'Alertes' : 'Livreurs' }
+      tab: view === 'appelants' ? 'Appelants' : view === 'alertes' ? 'Alertes' : 'Livreurs' }
   })
   const { day, tab } = page
   const [saving, setSaving] = useState(false)
   const [writeError, setWriteError] = useState('')
   const locked = useRef(false)
   const root = useRef<HTMLDivElement>(null)
-  const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ['daily-point', userId, callersOnly, day],
+  const { data: point, error, isFetching, refetch } = useQuery({
+    queryKey: ['daily-point', userId, day],
     queryFn: async () => {
-      if (callersOnly) {
-        const sheet = await dailyPointApi.callers(day)
-        if (sheet?.day !== day || !Array.isArray(sheet.callers) || typeof sheet.closed !== 'boolean') {
-          throw new Error('Réponse invalide du point des appelants.')
-        }
-        return { sheet, point: null }
-      }
       const data = await dailyPointApi.get(day)
       if (data?.day !== day || !Array.isArray(data.drivers) || !Array.isArray(data.debts)) {
         throw new Error('Réponse invalide du journal de caisse.')
       }
-      return { point: data, sheet: null }
+      return data
     },
     staleTime: 0,
     gcTime: 0,
     retry: 1,
-    refetchInterval: callersOnly ? 60000
-      : !page.driver && !page.debt && ['Livreurs', 'Alertes', 'Dettes'].includes(tab) ? 120000 : false,
+    refetchInterval: !page.driver && !page.debt && ['Livreurs', 'Alertes', 'Dettes'].includes(tab) ? 120000 : false,
   })
-  const point = data?.point
-  const sheet = data?.sheet
   useEffect(() => {
-    if (!data) return
+    if (!point) return
     root.current?.querySelector('.af-active, .af-paybox')?.scrollIntoView({ block: 'nearest' })
-  }, [page, data])
+  }, [page, point])
 
   function go(next: Tab, options?: Partial<Page>) {
     setWriteError('')
-    const view = !callersOnly && (next === 'Appelants' || next === 'Alertes') ? next.toLowerCase() : null
+    const view = next === 'Appelants' || next === 'Alertes' ? next.toLowerCase() : null
     if ((options?.day && options.day !== day) || view !== params.get('tab')) {
       const updated = new URLSearchParams(params)
       updated.set('date', options?.day ?? day)
@@ -826,8 +816,8 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
   const pending = point?.debts.filter(d => d.left > 0).length ?? 0
   const reminders = point ? driverReminders(point) : []
   const alerts = reminders.length + (point ? alertsFor(point).length : 0)
-  const maxDate = point?.today || sheet?.today || today()
-  const minDate = callersOnly ? sheet?.trackingFrom ?? '2026-12-19' : '2000-01-01'
+  const maxDate = point?.today || today()
+  const minDate = '2000-01-01'
   const historical = !!point && day < point.trackingFrom
   const busy = saving || isFetching
   return <div id="af-point" lang="fr" ref={root} aria-busy={busy}>
@@ -835,9 +825,6 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
       <header className="af-top">
         <div><h1>Point journalier</h1>
           <div className="af-muted" id="af-description">
-            {sheet && !error && <>Encaissements des appelants
-              <span className={'af-pill ' + (sheet.closed ? 'af-done' : 'af-blue')}>{sheet.closed ? 'Clôturée' : 'Ouverte'}</span>
-            </>}
             {point && !error && <>
               {historical ? 'Historique des livraisons' : tab === 'Appelants' ? 'Encaissements des appelants' : <DriverCount point={point} />}
               <span className={'af-pill ' + (point.closure ? 'af-done' : 'af-blue')}>{historical ? 'Lecture seule' : point.closure ? 'Clôturée' : 'Ouverte'}</span>
@@ -860,17 +847,7 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
       {error ? <div className="af-empty" role="alert">
         {messageFor(error, 'Impossible de charger le point journalier.')}
         <button disabled={busy} onClick={() => refetch()}>Réessayer</button>
-      </div> : sheet ? <>
-        <CallerMetrics callers={sheet.callers} />
-        {writeError && <div className="af-note af-watch" role="alert">{writeError}</div>}
-        <fieldset className="af-surface" disabled={busy}>
-          <div className="af-total"><h2>Appelants · {fr(day)}</h2>
-            {sheet.closed && <small>Journée clôturée · Consultation uniquement</small>}
-          </div>
-          <DailyCallers key={day} day={day} callers={sheet.callers} canWrite={!sheet.closed} save={save} />
-        </fieldset>
-        <div id="af-info" role="status">{saving ? 'Enregistrement…' : 'Montants en FCFA · Heure d’Abidjan'}</div>
-      </> : !point ? <div className="af-empty" role="status">Chargement du point…</div>
+      </div> : !point ? <div className="af-empty" role="status">Chargement du point…</div>
         : historical ? <History key={day} point={point} go={go} /> : <>
         {tab !== 'Alertes' && <>
           <ReminderBanner reminders={reminders} disabled={busy} onClick={() => go('Alertes')} />
