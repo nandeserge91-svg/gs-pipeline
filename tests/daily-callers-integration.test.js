@@ -118,7 +118,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
     assert.equal(status, expected, `${method} ${path} — ${status} ${data?.error || ''}`);
     return data;
   }
-  const point = () => request(admin, 'GET', '/?day=' + day);
+  const point = (user = admin) => request(user, 'GET', '/?day=' + day);
   const sheet = (user, status, date = day) => request(user, 'GET', '/callers?day=' + date, {}, status);
   const entry = (changes = {}) => ({
     day, callerId: first.id, amount: 12000, previousId: null, requestId: randomUUID(), ...changes
@@ -132,16 +132,15 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
     assert.deepEqual([caller.carryIn, caller.carryDays, caller.due, caller.remaining], [opening, days, due, remaining]);
   }
 
-  for (const user of [null, stock, first, driver, manager]) {
-    const denied = user ? 403 : 401;
-    if (user !== manager) {
-      await sheet(user, denied);
-      await record(user, entry(), denied);
-    }
+  async function deniedEverywhere(user, denied, data = entry()) {
+    await sheet(user, denied);
+    await record(user, data, denied);
     for (const [method, path] of [['GET', '/?day=' + day], ['POST', '/entries'], ['POST', '/close']]) {
       await request(user, method, path, {}, denied);
     }
   }
+  await deniedEverywhere(null, 401);
+  for (const user of [stock, first, driver]) await deniedEverywhere(user, 403);
   const initial = await sheet(manager);
   assert.deepEqual(await sheet(admin), initial);
   assert.equal(initial.closed, false);
@@ -265,6 +264,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   await record(admin, entry({ previousId: current.history[0].id, amount: 14999 }), 400);
   balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 8000);
   const revised = await point();
+  assert.deepEqual(await point(manager), revised);
   assert.deepEqual(revised.callers, (await sheet(manager)).callers);
   assert.deepEqual(row(revised, first), row(overview, first));
   balance(row(revised, second), 8000, 23800, 18800);
@@ -308,8 +308,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
 
   // Révoquer l'accès doit aussi empêcher le rejeu d'une requête déjà acceptée.
   await setActive(manager, false);
-  await sheet(manager, 401);
-  await record(manager, firstEntry, 401);
+  await deniedEverywhere(manager, 401, firstEntry);
 
   await request(admin, 'POST', '/entries', {
     requestId: randomUUID(), revision: corrected.revision, day, booked: day, kind: 'UTB', value: 3500
@@ -327,7 +326,10 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   balance(row(closed, second), 8000, 23800, 18800);
   assert.deepEqual(row(closed, second).payments, payments);
   assert.deepEqual(closed.callers, final.callers);
-  assert.deepEqual((await point()).callers, final.callers);
+  const archived = await point();
+  assert.deepEqual(await point(other), archived);
+  assert.deepEqual(archived.callers, final.callers);
+  assert.equal(archived.closure.actor, 'Administration Fictif');
   assert.deepEqual(Object.keys(closed).sort(), ['callers', 'closed', 'day', 'today', 'trackingFrom']);
   assert.doesNotMatch(JSON.stringify(closed), /requestId|actorId|password|email|telephone|UTB/i);
   await record(other, entry({ callerId: second.id, previousId: row(closed, second).history[0].id }), 409);

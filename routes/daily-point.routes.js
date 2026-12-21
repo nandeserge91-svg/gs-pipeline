@@ -8,7 +8,7 @@ import {
 } from '../services/daily-point.service.js';
 
 const router = express.Router();
-router.use(authenticate);
+router.use(authenticate, authorize('ADMIN', 'GESTIONNAIRE'));
 
 function handler(operation, write = false) {
   return async (req, res) => {
@@ -40,10 +40,8 @@ function handler(operation, write = false) {
   };
 }
 
-router.get('/callers', authorize('ADMIN', 'GESTIONNAIRE'), handler(readCallerSheet));
-router.post('/callers', authorize('ADMIN', 'GESTIONNAIRE'), handler(saveCallerTotal, true));
-
-router.use(authorize('ADMIN'));
+router.get('/callers', handler(readCallerSheet));
+router.post('/callers', handler(saveCallerTotal, true));
 router.get('/', handler(readDailyPoint));
 router.post('/entries', handler(addDailyEntry, true));
 router.post('/close', handler(closeDailyPoint, true));

@@ -62,23 +62,25 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   const db = new PrismaClient({ datasources: { db: { url: testUrl } } });
   const { default: apiDb } = await import('../config/prisma.js');
   const tag = randomUUID();
-  let admin, driver, list, order, lateOrder;
+  let admin, manager, driver, list, order, lateOrder;
   // Le routeur ouvre ses propres transactions. Nettoyer uniquement les objets
   // de cette exécution, y compris après un échec d'assertion.
   t.after(async () => {
     try {
       const cleanup = [];
-      if (admin) cleanup.push(db.dailyEntry.deleteMany({ where: { actorId: admin.id } }));
+      const actorId = { in: [admin, manager].filter(Boolean).map(user => user.id) };
+      cleanup.push(db.dailyEntry.deleteMany({ where: { actorId } }));
       const ids = [order, lateOrder].filter(Boolean).map(o => o.id);
       if (ids.length) cleanup.push(db.closedDelivery.deleteMany({ where: { orderId: { in: ids } } }));
       if (driver) cleanup.push(db.dailyDebt.deleteMany({ where: { day, driverId: driver.id } }));
-      if (admin) cleanup.push(db.dailyClosure.deleteMany({ where: { day, actorId: admin.id } }));
+      cleanup.push(db.dailyClosure.deleteMany({ where: { day, actorId } }));
       if (ids.length) cleanup.push(db.order.deleteMany({ where: { id: { in: ids } } }));
       if (list) cleanup.push(
         db.tourneeStock.deleteMany({ where: { deliveryListId: list.id } }),
         db.deliveryList.deleteMany({ where: { id: list.id } })
       );
-      cleanup.push(db.user.deleteMany({ where: { email: { in: [`ADMIN-${tag}@example.invalid`, `LIVREUR-${tag}@example.invalid`] } } }));
+      const emails = ['ADMIN', 'GESTIONNAIRE', 'LIVREUR'].map(role => `${role}-${tag}@example.invalid`);
+      cleanup.push(db.user.deleteMany({ where: { email: { in: emails } } }));
       await db.$transaction(cleanup);
     } finally {
       await Promise.all([db.$disconnect(), apiDb.$disconnect()]);
@@ -100,12 +102,13 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     db.deliveryList.count({ where: { date: range } })
   ]), [0, 0, 0, 0, 0], 'Les deux journées fictives doivent être libres.');
 
-  const createUser = role => db.user.create({ data: {
+  const createUser = (role, prenom) => db.user.create({ data: {
     role, actif: true, email: `${role}-${tag}@example.invalid`, password: randomUUID(),
-    nom: 'Fictif', prenom: role === 'ADMIN' ? 'Caisse' : 'Livreur'
+    nom: 'Fictif', prenom
   } });
-  admin = await createUser('ADMIN');
-  driver = await createUser('LIVREUR');
+  admin = await createUser('ADMIN', 'Caisse');
+  manager = await createUser('GESTIONNAIRE', 'Gestion');
+  driver = await createUser('LIVREUR', 'Livreur');
   list = await db.deliveryList.create({ data: {
     nom: 'Test ' + tag, date: start, delivererId: driver.id,
     tourneeStock: { create: {
@@ -127,9 +130,12 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
 
   const token = user => jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '5m' });
   const adminToken = token(admin);
-  const get = async (date = day) => success(await call(router, adminToken, 'GET', '/?day=' + date));
-  const add = body => call(router, adminToken, 'POST', '/entries', body);
-  const close = (revision, verified) => call(router, adminToken, 'POST', '/close', {
+  const managerToken = token(manager);
+  const managerName = manager.prenom + ' ' + manager.nom;
+  const adminName = admin.prenom + ' ' + admin.nom;
+  const get = async (date = day, auth = adminToken) => success(await call(router, auth, 'GET', '/?day=' + date));
+  const add = (body, auth = adminToken) => call(router, auth, 'POST', '/entries', body);
+  const close = (revision, verified, auth = adminToken) => call(router, auth, 'POST', '/close', {
     day, revision, verified, note: 'Contrôle de caisse fictif'
   });
   const entry = (revision, kind, value, booked = day) => ({
@@ -152,6 +158,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     day: before, verified: 0, revision: history.revision,
   })).status, 400);
   const initial = await get();
+  assert.deepEqual(await get(day, managerToken), initial);
   assert.equal(initial.trackingFrom, day);
   assert.equal(initial.closure, null);
   assert.equal(initial.drivers.length, 1);
@@ -194,9 +201,12 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.deepEqual(overdue(await asOf(day)), expected(8500, 0));
   // Les anciens versements détaillés conservent leur date d'encaissement.
   const receipt = entry((await get()).revision, 'RECEIPT', 6500, nextDay);
-  success(await add(receipt));
-  success(await add(receipt));
+  success(await add(receipt, managerToken));
+  success(await add(receipt, managerToken));
+  assert.equal((await add(receipt)).status, 409, 'Un autre compte ne peut pas rejouer le même versement.');
   const beforeClose = await get();
+  assert.deepEqual(await get(day, managerToken), beforeClose);
+  assert.equal(beforeClose.drivers[0].entries.find(e => e.kind === 'RECEIPT').actor, managerName);
   assert.deepEqual([beforeClose.totalIn, beforeClose.paid, beforeClose.left], [0, 6500, 2000]);
   assert.deepEqual(beforeClose.cash, []);
   assert.deepEqual(overdue(await asOf(monday)), expected(8500, 6500));
@@ -217,9 +227,10 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.equal(booked.totalIn, 7500);
   assert.deepEqual(booked.cash.map(e => [e.receiver, e.mode]), [['Caisse test', 'Espèces'], ['Caisse test', 'Espèces']]);
   assert.deepEqual([booked.cash[1].driverId, booked.cash[1].driverName, booked.cash[1].actor],
-    [driver.id, source.name, admin.prenom + ' ' + admin.nom]);
+    [driver.id, source.name, managerName]);
+  assert.equal(booked.cash[0].actor, adminName);
   // Alimenter la caisse du 19 par une recette indépendante de la tournée.
-  success(await add(entry(beforeClose.revision, 'INCOME', 7500)));
+  success(await add(entry(beforeClose.revision, 'INCOME', 7500), managerToken));
 
   // Deux opérations distinctes portant sur la même révision, une seule doit passer.
   const revision = (await get()).revision;
@@ -231,15 +242,19 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.deepEqual([line.direct, line.deduction, line.due, line.paid, line.left], [1000, 500, 8500, 6500, 2000]);
   assert.deepEqual([point.totalIn, point.totalOut, point.net], [7500, 2000, 5500]);
   assert.deepEqual(point.cash.map(e => e.kind), ['INCOME', 'NANDE']);
+  assert.deepEqual(point.cash.map(e => e.actor), [managerName, adminName]);
   assert.equal((await close(revision, 5500)).status, 409);
   assert.equal((await close(point.revision, 5501)).status, 400);
   assert.equal((await call(router, adminToken, 'POST', '/close', {
     day, verified: 5500, revision: point.revision, note: '  '
   })).status, 400);
   assert.equal((await get()).closure, null);
-  success(await close(point.revision, 5500));
+  success(await close(point.revision, 5500, managerToken));
 
   const frozen = await get();
+  assert.deepEqual(await get(day, managerToken), frozen);
+  assert.equal(frozen.closure.actor, managerName);
+  assert.equal((await db.dailyClosure.findUniqueOrThrow({ where: { day } })).actorId, manager.id);
   assert.equal(frozen.closure.verified, 5500);
   assert.equal(frozen.left, 2000);
   assert.deepEqual(overdue(frozen), []);
@@ -271,9 +286,11 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.deepEqual(debt.entries, []);
   assert.ok(debt.revision);
   assert.equal((await add(entry(debt.revision, 'RECEIPT', 2001, nextDay))).status, 400);
-  success(await add(entry(debt.revision, 'RECEIPT', 1200, nextDay)));
+  success(await add(entry(debt.revision, 'RECEIPT', 1200, nextDay), managerToken));
   assert.equal((await add(entry(debt.revision, 'RECEIPT', 1, nextDay))).status, 409);
   const partial = await get(nextDay);
+  assert.deepEqual(await get(nextDay, managerToken), partial);
+  assert.equal(findDebt(partial).entries[0].actor, managerName);
   assert.deepEqual([partial.net, findDebt(partial).left], [8700, 800]);
   const lastPayment = entry(findDebt(partial).revision, 'RECEIPT', 800, nextDay);
   success(await add(lastPayment));
@@ -282,6 +299,11 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.equal(findDebt(settled).left, 0);
   assert.deepEqual(overdue(await asOf(nextDay)), []);
   assert.equal(findDebt(settled).entries.length, 2);
+  assert.deepEqual(findDebt(settled).entries.map(e => e.actor), [managerName, adminName]);
+  const managed = await db.dailyEntry.findMany({
+    where: { actorId: manager.id }, select: { kind: true, value: true }, orderBy: { id: 'asc' }
+  });
+  assert.deepEqual(managed.map(e => [e.kind, e.value]), [['RECEIPT', 6500], ['INCOME', 7500], ['RECEIPT', 1200]]);
   assert.deepEqual([settled.totalIn, settled.totalOut, settled.net], [9500, 0, 9500]);
 
   // Le dernier colis de cette même tournée passe à LIVREE après la clôture

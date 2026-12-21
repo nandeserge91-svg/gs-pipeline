@@ -336,7 +336,7 @@ function validateRequestId(requestId) {
 
 const validId = id => Number.isInteger(id) && id > 0 && id <= 2147483647;
 
-// La gestionnaire reçoit uniquement les montants des appelants, même après clôture.
+// La vue des appelants reste disponible pour les versions antérieures de l’interface.
 export async function readCallerSheet(tx, day, today) {
   validateTrackedDay(day, today);
   const closed = await tx.dailyClosure.findUnique({ where: { day }, select: { snapshot: true } });
