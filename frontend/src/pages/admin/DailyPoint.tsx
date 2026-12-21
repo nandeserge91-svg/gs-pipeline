@@ -285,11 +285,7 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
               placeholder="Facultatif · 0" value={feeInput} aria-invalid={!!feeError}
               onChange={e => { setFeeInput(e.target.value); setError('') }} />
           </label>
-          {amount && gap > 0 && gap === maxFee && deliveryFee !== gap
-            ? <button type="button" className="af-link" onClick={() => {
-                setFeeInput(String(gap)); setError('')
-              }}>Tout l’écart en frais · {money(gap)}</button>
-            : <small>Les frais réduisent la dette, hors caisse.</small>}
+          <small>Les frais réduisent la dette, hors caisse.</small>
         </div>
         <div className="af-receipt-result">
           <output aria-live="polite">
