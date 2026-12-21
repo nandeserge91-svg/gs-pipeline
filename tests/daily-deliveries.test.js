@@ -132,6 +132,21 @@ test('aucun reliquat négatif ni compensation entre tournées, même en cas de r
   assert.match(row.warnings.join(), /écart/);
 });
 
+test('remises détachées ou mixtes visibles à part sans créer de créance ni de fausse alerte à zéro', async () => {
+  const [row] = await loadDailyDrivers(database([
+    handover(1, [delivered(1)]),
+    handover(2, [], { colisRemis: 3 }),
+    handover(3, [order(3), order(4, { deliveryType: 'EXPRESS' })]),
+    handover(4, []),
+  ], [delivered(1)]), day);
+  assert.equal(row.unmatched, 5);
+  assert.equal(row.warnings.length, 2);
+  assert.equal(row.given, 1);
+  assert.equal(row.open, 0);
+  assert.equal(row.deliveries.length, 1);
+  assert.deepEqual(await loadDailyDrivers(database([handover(5, [])], []), day), []);
+});
+
 test('une seule avance explicite, même avec un solde, et aucun encaissement négatif', async () => {
   const orders = [
     delivered(4, { montantPaye: 10000 }),

@@ -32,7 +32,13 @@ function addHandover(stock, driver, end) {
   const label = `Tournée ${stock.deliveryListId}`;
   const warn = message => driver.warnings.push(`${label} — ${message}`);
   if (!orders.length || orders.some(order => order.deliveryType !== 'LOCAL')) {
-    warn('remise sans détail local fiable, exclue du décompte des colis.');
+    // Lors d'une réaffectation, la tournée d'origine peut perdre ses commandes.
+    // Garder la quantité du magasin visible sans la compter comme livraison locale.
+    if (stock.colisRemis > 0) {
+      driver.unmatched = (driver.unmatched || 0) + stock.colisRemis;
+      const reason = orders.length ? 'types de livraison mélangés' : 'aucune commande rattachée';
+      warn(`${stock.colisRemis} colis hors total, ${reason}.`);
+    }
     return;
   }
   const given = stock.colisRemis;
@@ -131,6 +137,7 @@ export async function loadDailyDrivers(tx, day) {
 
   for (const stock of new Map(stocks.map(row => [row.deliveryListId, row])).values()) {
     const attached = stock.deliveryList.orders;
+    if (!attached.length && !stock.colisRemis) continue;
     if (attached.length && !attached.some(o => o.deliveryType === 'LOCAL')) continue;
     const driver = driverFor(stock.deliveryList.deliverer);
     if (driver) addHandover(stock, driver, period.lt);

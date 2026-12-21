@@ -187,11 +187,15 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
       <span>À remettre <strong>{money(d.due)}</strong></span>
     </div>
     {d.prepaid > 0 && <div className="af-note af-watch">{money(d.prepaid)} déjà déduits sur les commandes, hors caisse du jour. Ne les saisissez pas à nouveau.</div>}
-    {d.warnings.map((w, i) => <div key={i} className="af-note af-watch">{w}</div>)}
+    {d.warnings.length > 0 && <details className="af-note af-watch" open={page.from === 'Alertes'}>
+      <summary>{d.warnings.length} point{d.warnings.length > 1 && 's' } à vérifier{d.unmatched ? ' · ' + d.unmatched + ' colis hors total' : ''}</summary>
+      {d.warnings.map((w, i) => <div key={i}>{w}</div>)}
+    </details>}
     <details open={page.from === 'Alertes'}>
       <summary>Détail des livraisons et des retours</summary>
       <p className="af-muted af-foot">Les livraisons incluent les colis remis les jours précédents. Les retours et le reste en tournée concernent les colis remis ce jour.</p>
       <Line label="Colis remis">{d.given}</Line>
+      {!!d.unmatched && <Line label="Remises non rapprochées, hors total" tone="af-amber">{d.unmatched}</Line>}
       <Line label="Retours confirmés au stock">{d.returned}</Line>
       <Line label="Colis encore en tournée">{d.open}</Line>
       {d.deliveries.map(o => <Line key={o.id} label={o.ref + ' · ' + o.product + (o.prepaid ? ' · Prépayé ' + money(o.prepaid) : '')}>{money(o.amount)}</Line>)}
@@ -212,7 +216,12 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
 function Drivers(actions: Actions) {
   const { point: p, page, go } = actions
   if (!p.drivers.length) return <div className="af-empty">Aucune tournée locale pour le {fr(p.day)}.</div>
+  const unmatched = total(p.drivers, d => d.unmatched || 0)
   return <>
+    {unmatched > 0 && <div className="af-total af-flex">
+      <span className="af-amber">{unmatched} colis hors total des remises locales · rattachement à vérifier</span>
+      <button className="af-link" onClick={() => go('Alertes')}>Voir les alertes</button>
+    </div>}
     {p.closure && <div className="af-total af-flex"><span>Montants figés le {fr(p.day)}</span><button className="af-link" onClick={() => go('Dettes')}>Voir les soldes actuels</button></div>}
     <table className="af-table" aria-label="Point des livreurs, montants en FCFA">
       <thead><tr>{['Livreur', 'Remis', 'Livrés', 'Retours', 'À remettre', 'Reçu', 'Reste', ''].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
@@ -222,7 +231,7 @@ function Drivers(actions: Actions) {
         return <tbody key={d.id}>
           <tr className={'af-record' + (expanded ? ' af-active' : '')}>
             <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">{d.name}</div></div></td>
-            <td data-col="Remis">{d.given}</td>
+            <td data-col="Remis">{d.given}{!!d.unmatched && <small className="block af-amber">{d.unmatched} à vérifier</small>}</td>
             <td data-col="Livrés">{d.deliveries.length}</td>
             <td data-col="Retours">{d.returned}</td>
             <td data-col="À remettre"><b>{fmt(d.due)}</b></td>
@@ -337,7 +346,11 @@ function alertsFor(p: Point) {
     })
     if (d.left < 0) alerts.push({ driver: d, title: 'Surplus à vérifier', detail: 'Le surplus reste distinct des autres soldes.', value: -d.left })
     if (d.open > 0) alerts.push({ driver: d, title: d.open + ' colis à vérifier', detail: p.closure ? 'Retour non confirmé à la clôture' : 'Sans livraison ni retour confirmé', button: 'Voir les colis' })
-    for (const detail of d.warnings) alerts.push({ driver: d, title: 'À vérifier', detail })
+    if (d.warnings.length) alerts.push({
+      driver: d, title: 'Contrôle des tournées',
+      detail: d.warnings.length === 1 ? d.warnings[0] : d.warnings.length + ' points à vérifier' +
+        (d.unmatched ? ' · ' + d.unmatched + ' colis hors total des remises locales' : ''),
+    })
   }
   return alerts
 }
@@ -403,7 +416,10 @@ function Closing({ point: p, go, save }: Actions) {
       <summary>Soldes reportés à la clôture ({balances.length})</summary>
       {balances.map(d => <Line key={d.id} label={d.name}>{money(d.left)}</Line>)}
     </details>}
-    {warnings.length > 0 && <div className="af-note af-watch">{warnings.map((w, i) => <div key={i}>{w}</div>)}</div>}
+    {warnings.length > 0 && <details className="af-note af-watch">
+      <summary>{warnings.length} point{warnings.length > 1 && 's'} à vérifier avant clôture</summary>
+      {warnings.map((w, i) => <div key={i}>{w}</div>)}
+    </details>}
     {inconsistent && <div className="af-error" role="alert">Corrigez les montants à remettre négatifs avant la clôture.</div>}
     {closed ? <div className="af-actions"><button className="af-link" onClick={() => go('Dettes')}>Voir les dettes actuelles</button></div>
       : confirming && valid ? <>

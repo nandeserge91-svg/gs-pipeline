@@ -30,6 +30,7 @@ export interface DailyDriver {
   id: number
   name: string
   given: number
+  unmatched?: number
   returned: number
   open: number
   deliveries: {id: number; ref: string; product: string; amount: number; prepaid: number}[]
