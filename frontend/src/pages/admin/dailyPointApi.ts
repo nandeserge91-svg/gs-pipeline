@@ -15,6 +15,7 @@ export const paymentModes = ['Espèces', 'Wave', 'Orange Money', 'Mobile Money',
 export interface DailyEntry {
   id: number
   kind: EntryKind
+  isDeliveryFee?: boolean
   day: string
   booked: string
   driverId: number | null
@@ -123,6 +124,7 @@ export interface NewEntry {
   booked: string
   driverId?: number
   value: number
+  deliveryFee?: number
   receiver?: string
   mode?: string
   note?: string

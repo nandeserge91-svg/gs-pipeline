@@ -62,7 +62,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   const db = new PrismaClient({ datasources: { db: { url: testUrl } } });
   const { default: apiDb } = await import('../config/prisma.js');
   const tag = randomUUID();
-  let admin, manager, driver, list, order, lateOrder;
+  let admin, manager, driver, list, order, lateOrder, feeList, feeOrder;
   // Le routeur ouvre ses propres transactions. Nettoyer uniquement les objets
   // de cette exécution, y compris après un échec d'assertion.
   t.after(async () => {
@@ -70,14 +70,16 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
       const cleanup = [];
       const actorId = { in: [admin, manager].filter(Boolean).map(user => user.id) };
       cleanup.push(db.dailyEntry.deleteMany({ where: { actorId } }));
-      const ids = [order, lateOrder].filter(Boolean).map(o => o.id);
+      const ids = [order, lateOrder, feeOrder].filter(Boolean).map(o => o.id);
       if (ids.length) cleanup.push(db.closedDelivery.deleteMany({ where: { orderId: { in: ids } } }));
-      if (driver) cleanup.push(db.dailyDebt.deleteMany({ where: { day, driverId: driver.id } }));
-      cleanup.push(db.dailyClosure.deleteMany({ where: { day, actorId } }));
+      const days = { in: [day, nextDay] };
+      if (driver) cleanup.push(db.dailyDebt.deleteMany({ where: { day: days, driverId: driver.id } }));
+      cleanup.push(db.dailyClosure.deleteMany({ where: { day: days, actorId } }));
       if (ids.length) cleanup.push(db.order.deleteMany({ where: { id: { in: ids } } }));
-      if (list) cleanup.push(
-        db.tourneeStock.deleteMany({ where: { deliveryListId: list.id } }),
-        db.deliveryList.deleteMany({ where: { id: list.id } })
+      const listIds = [list, feeList].filter(Boolean).map(l => l.id);
+      if (listIds.length) cleanup.push(
+        db.tourneeStock.deleteMany({ where: { deliveryListId: { in: listIds } } }),
+        db.deliveryList.deleteMany({ where: { id: { in: listIds } } })
       );
       const emails = ['ADMIN', 'GESTIONNAIRE', 'LIVREUR'].map(role => `${role}-${tag}@example.invalid`);
       cleanup.push(db.user.deleteMany({ where: { email: { in: emails } } }));
@@ -91,7 +93,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   // Le verrou de test est libéré par $disconnect après le nettoyage.
   await db.$executeRaw`SELECT pg_advisory_lock(210612, 99)`;
   const { default: router } = await import('../routes/daily-point.routes.js');
-  const { readDailyPoint, addDailyEntry } = await import('../services/daily-point.service.js');
+  const { readDailyPoint, addDailyEntry, closeDailyPoint } = await import('../services/daily-point.service.js');
   const dates = { in: [day, nextDay] };
   const range = { gte: start, lt: end };
   assert.deepEqual(await Promise.all([
@@ -201,6 +203,8 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.deepEqual(overdue(await asOf(day)), expected(8500, 0));
   // Les anciens versements détaillés conservent leur date d'encaissement.
   const receipt = entry((await get()).revision, 'RECEIPT', 6500, nextDay);
+  // Un encaissement décalé ne peut pas convertir le solde en frais.
+  assert.equal((await add({ ...receipt, deliveryFee: 2000 }, managerToken)).status, 400);
   success(await add(receipt, managerToken));
   success(await add(receipt, managerToken));
   assert.equal((await add(receipt)).status, 409, 'Un autre compte ne peut pas rejouer le même versement.');
@@ -338,4 +342,114 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.deepEqual(archive.cash, frozen.cash);
   assert.deepEqual(archive.closure, frozen.closure);
   assert.deepEqual([archive.net, archive.left], [5500, 2000]);
+
+  // Tournée distincte du 20. Les encaissements du 19 en caisse le 20 ne
+  // réduisent pas le montant que le même livreur doit pour cette tournée.
+  const tourDate = new Date(nextDay + 'T00:00:00Z');
+  feeList = await db.deliveryList.create({ data: {
+    nom: 'Frais ' + tag, date: tourDate, delivererId: driver.id,
+    tourneeStock: { create: {
+      colisRemis: 1, colisRemisConfirme: true, colisRemisAt: new Date(nextDay + 'T08:00:00Z'), colisRemisBy: admin.id
+    } }
+  } });
+  feeOrder = await db.order.create({ data: {
+    ...localOrder, deliveryListId: feeList.id, deliveryDate: tourDate,
+    montant: 10000, status: 'LIVREE', deliveredAt: new Date(nextDay + 'T10:00:00Z')
+  } });
+  const open = await get(nextDay);
+  assert.deepEqual([open.left, open.net], [10000, paid.net]);
+  const first = {
+    requestId: randomUUID(), day: nextDay, booked: nextDay, driverId: driver.id,
+    kind: 'RECEIPT', value: 3000, revision: open.revision
+  };
+  const feesOnly = { ...first, requestId: randomUUID(), value: 0, deliveryFee: 800, note: 'Trajet' };
+  assert.equal((await add({ ...feesOnly, deliveryFee: 0 })).status, 400);
+  assert.equal((await add({ ...feesOnly, deliveryFee: 10001 })).status, 400);
+  assert.equal((await add({ ...feesOnly, requestId: '00000000-0000-8000-8000-000000000001' })).status, 400);
+  // Sans versement, seuls les frais sont comptabilisés. Ne pas conserver
+  // l'essai pour que le test suivant reparte du même solde.
+  const undoFees = new Error('Fin de la simulation sans versement');
+  await assert.rejects(db.$transaction(async tx => {
+    const result = await addDailyEntry(tx, feesOnly, manager, monday);
+    assert.deepEqual(await addDailyEntry(tx, feesOnly, manager, monday), result);
+    const view = await readDailyPoint(tx, nextDay, monday);
+    assert.deepEqual(view.cash, open.cash);
+    assert.deepEqual([view.net, view.left, view.paid], [open.net, 9200, 0]);
+    assert.deepEqual(view.drivers[0].entries.map(e => [e.kind, e.value, e.isDeliveryFee, e.note]),
+      [['DEDUCTION', 800, true, 'Frais de livraison · Trajet']]);
+    throw undoFees;
+  }), error => error === undoFees);
+  const firstPayment = success(await add({ ...first, deliveryFee: 0 }));
+  assert.deepEqual(success(await add(first)), firstPayment);
+  assert.equal((await add({ ...first, deliveryFee: 7000 })).status, 409);
+  const pending = await get(nextDay);
+  assert.deepEqual([pending.left, pending.paid, pending.net], [7000, 3000, paid.net + 3000]);
+  assert.deepEqual(overdue(await asOf(nextDay)).map(d => [d.day, d.left]), [[nextDay, 7000]]);
+
+  // Après le premier versement, les frais sont plafonnés à 7 000 - 6 500.
+  const withFee = { ...first, requestId: randomUUID(), revision: pending.revision, value: 6500, deliveryFee: 200 };
+  for (const patch of [
+    { deliveryFee: '500' }, { deliveryFee: true }, { deliveryFee: null },
+    { deliveryFee: -1 }, { deliveryFee: 200.5 }, { deliveryFee: 501 }, { deliveryFee: 3500 },
+    { value: 7000 }, { value: 7100, note: 'Surplus fictif' },
+    { kind: 'DEDUCTION', note: 'Ajustement fictif' }, { kind: 'DIRECT', note: 'Paiement direct fictif' }
+  ]) {
+    const invalid = await add({ ...withFee, requestId: randomUUID(), ...patch });
+    assert.equal(invalid.status, 400, JSON.stringify(patch));
+  }
+  assert.equal((await add({ ...withFee, revision: open.revision })).status, 409);
+  assert.deepEqual(await get(nextDay), pending, 'Aucune écriture partielle après un refus.');
+
+  const combined = success(await add(withFee));
+  assert.deepEqual(success(await add(withFee)), combined);
+  const { deliveryFee, ...withoutFee } = withFee;
+  assert.equal((await add(withoutFee)).status, 409);
+  assert.equal((await add({ ...withFee, deliveryFee: deliveryFee + 1 })).status, 409);
+  // Les 200 F de frais réduisent le manque de 500 F à 300 F, sans sortie de caisse.
+  const remainder = await get(nextDay);
+  assert.deepEqual([remainder.due, remainder.paid, remainder.left, remainder.net], [9800, 9500, 300, paid.net + 9500]);
+  assert.deepEqual(overdue(await asOf(nextDay)).map(d => [d.day, d.left]), [[nextDay, 300]]);
+  // Vérifier aussi la dette si la journée s'arrête ici, sans conserver cette clôture.
+  const rollback = new Error('Fin de la simulation de clôture partielle');
+  await assert.rejects(db.$transaction(async tx => {
+    await closeDailyPoint(tx, {
+      day: nextDay, revision: remainder.revision, verified: remainder.net, note: 'Solde fictif'
+    }, admin, monday);
+    const snapshot = await readDailyPoint(tx, nextDay, monday);
+    const remainingDebt = snapshot.debts.filter(d => d.day === nextDay && d.driverId === driver.id);
+    assert.deepEqual(remainingDebt.map(d => [d.initial, d.left]), [[300, 300]]);
+    assert.deepEqual(overdue(snapshot), []);
+    throw rollback;
+  }), error => error === rollback);
+
+  // Le dernier versement couvre exactement le solde avec 100 F de frais.
+  const last = success(await add({
+    ...first, requestId: randomUUID(), revision: remainder.revision, value: 200, deliveryFee: 100
+  }));
+  const cleared = await get(nextDay);
+  const [driverLine] = cleared.drivers;
+  assert.deepEqual([driverLine.gross, driverLine.deduction, driverLine.due, driverLine.paid, driverLine.left],
+    [10000, 300, 9700, 9700, 0]);
+  assert.deepEqual(driverLine.entries.map(e => [e.kind, e.value]), [
+    ['RECEIPT', 3000], ['RECEIPT', 6500], ['DEDUCTION', 200], ['RECEIPT', 200], ['DEDUCTION', 100]
+  ]);
+  for (const [fee, linked] of [[driverLine.entries[2], combined], [driverLine.entries[4], last]]) {
+    assert.deepEqual([fee.day, fee.booked, fee.driverId, fee.actor, fee.isDeliveryFee, fee.note],
+      [nextDay, nextDay, driver.id, adminName, true, 'Frais de livraison · Versement n°' + linked.id]);
+  }
+  assert.deepEqual(cleared.cash.filter(e => e.day === nextDay).map(e => e.id), [firstPayment.id, combined.id, last.id]);
+  assert.deepEqual([cleared.totalIn, cleared.totalOut, cleared.net], [paid.net + 9700, 0, paid.net + 9700]);
+  assert.deepEqual([cleared.left, cleared.excess, cleared.warnings, driverLine.warnings], [0, 0, [], []]);
+  assert.deepEqual(overdue(await asOf(nextDay)), []);
+
+  // Une journée soldée par les frais peut être clôturée sans justification.
+  const closure = success(await call(router, adminToken, 'POST', '/close', {
+    day: nextDay, revision: cleared.revision, verified: cleared.net
+  }));
+  assert.equal(closure.debts, 0);
+  const feeArchive = await get(nextDay);
+  assert.deepEqual(feeArchive.drivers, cleared.drivers);
+  assert.deepEqual(feeArchive.cash, cleared.cash);
+  assert.equal(feeArchive.debts.some(d => d.day === nextDay && d.driverId === driver.id), false);
+  assert.deepEqual(overdue(feeArchive), []);
 });

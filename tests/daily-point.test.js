@@ -32,6 +32,19 @@ test('les excédents ne compensent pas les dettes et les acomptes ne rentrent pa
   assert.equal(p.cash.length, 8);
 });
 
+test('les frais réduisent la dette du livreur sans modifier les espèces reçues', () => {
+  const tour = { ...driver, deliveries: [{ id: 21, ref: 'A', amount: 27400, prepaid: 0 }] };
+  for (const [fees, debt] of [[0, 2400], [1000, 1400], [2400, 0]]) {
+    const entries = [entry('RECEIPT', 25000, driver.id)];
+    if (fees) entries.push({ ...entry('DEDUCTION', fees, driver.id), isDeliveryFee: true });
+    const point = calculatePoint(day, [tour], entries);
+    assert.equal(point.left, debt);
+    assert.equal(point.drivers[0].left, debt);
+    assert.deepEqual([point.totalIn, point.totalOut, point.net], [25000, 0, 25000]);
+    assert.deepEqual(point.cash, [entries[0]]);
+  }
+});
+
 test('le total manuel des appelants alimente la caisse sans changer les soldes livreurs', () => {
   const entries = [entry('RECEIPT', 3500, 1), entry('NANDE', 2000)];
   const initial = calculatePoint(day, [driver], entries);

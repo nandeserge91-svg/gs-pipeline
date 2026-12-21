@@ -8,6 +8,12 @@ const driverKinds = ['RECEIPT', 'DIRECT', 'DEDUCTION'];
 const outflows = ['SHIPPING', 'NANDE', 'EXPENSE'];
 const modes = ['Espèces', 'Wave', 'Orange Money', 'Mobile Money', 'Dépôt bancaire', 'Autre'];
 const kinds = [...driverKinds, ...outflows, 'UTB', 'INCOME'];
+// Espace d'UUID réservé aux déductions liées à un versement. L'identifiant
+// unique du reçu permet de retrouver ses frais lors d'un nouvel envoi,
+// indépendamment du texte de la note ou des autres déductions du livreur.
+const feePrefix = '00000000-0000-8000-8000-';
+const feeRequestId = receiptId => feePrefix + String(receiptId).padStart(12, '0');
+const feeLabel = 'Frais de livraison';
 // Début du suivi financier, borne incluse à minuit à Abidjan.
 const trackingFrom = '2026-12-19';
 const revision = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
@@ -109,6 +115,9 @@ export function calculatePoint(day, sources, entries, callers = []) {
 }
 
 function publicEntry({ requestId, actorId, beforeClose, ...e }) {
+  if (e.kind === 'DEDUCTION' && (e.note === feeLabel || e.note.startsWith(feeLabel + ' · '))) {
+    e.isDeliveryFee = true;
+  }
   return { ...e, createdAt: e.createdAt.toISOString() };
 }
 
@@ -383,16 +392,24 @@ export async function saveCallerTotal(tx, input, user, today) {
 }
 
 function validatedEntry(input, today) {
-  const { day, booked, kind, driverId, value, requestId } = input;
+  const { day, booked, kind, driverId, value, requestId, deliveryFee } = input;
   validateTrackedDay(day, today);
   validateTrackedDay(booked, today);
   validateRequestId(requestId);
+  requireValid(!requestId.startsWith(feePrefix), 'Identifiant réservé aux frais de livraison.');
   requireValid(kinds.includes(kind), 'Nature de l’écriture inconnue.');
   requireValid(driverKinds.includes(kind)
     ? validId(driverId)
     : driverId == null, 'Livreur invalide pour cette opération.');
   requireValid(booked === day || (['RECEIPT', 'DIRECT'].includes(kind) && booked > day), 'Date de réception incorrecte.');
-  requireValid(Number.isSafeInteger(value) && value >= 1 && value <= 999999999,
+  if (deliveryFee !== undefined) {
+    requireValid(kind === 'RECEIPT' && booked === day,
+      'Les frais de livraison ne sont possibles que sur le versement du livreur dans la journée ouverte.');
+    requireValid(Number.isSafeInteger(deliveryFee) && deliveryFee >= 0 && deliveryFee <= 999999999,
+      'Montant des frais de livraison incorrect.');
+  }
+  const feeOnly = value === 0 && deliveryFee > 0;
+  requireValid(Number.isSafeInteger(value) && (value >= 1 || feeOnly) && value <= 999999999,
     'Saisissez un montant entier positif en FCFA.');
   const isPayment = kind === 'RECEIPT' || kind === 'DIRECT';
   // En saisie rapide, le livreur et l'auteur sont déjà identifiés. Ne pas
@@ -404,7 +421,13 @@ function validatedEntry(input, today) {
   const mode = detailed ? field(input.mode, 32, true) : '';
   requireValid(!detailed || modes.includes(mode), 'Mode de versement invalide.');
   const note = field(input.note, 250, ['DIRECT', 'DEDUCTION', 'INCOME', 'EXPENSE'].includes(kind));
-  return { requestId: requestId.toLowerCase(), day, booked, driverId: driverId ?? null, kind, value, receiver, mode, note };
+  const entry = { requestId: requestId.toLowerCase(), day, booked, driverId: driverId ?? null, kind, value, receiver, mode, note };
+  if (!feeOnly) return entry;
+  // Zéro reçu : seule la déduction est réelle. Aucune ligne à zéro en caisse.
+  return {
+    ...entry, kind: 'DEDUCTION', value: deliveryFee, receiver: '', mode: '',
+    note: field(note ? feeLabel + ' · ' + note : feeLabel, 250),
+  };
 }
 
 async function checkRepayment(tx, entry, input, today) {
@@ -427,10 +450,18 @@ async function checkRepayment(tx, entry, input, today) {
 
 export async function addDailyEntry(tx, input, user, today) {
   const entry = validatedEntry(input, today);
+  const fee = entry.kind === 'RECEIPT' ? input.deliveryFee ?? 0 : 0;
   const old = await tx.dailyEntry.findUnique({ where: { requestId: entry.requestId } });
   if (old) {
     requireValid(old.actorId === user.id && Object.keys(entry).every(k => entry[k] === old[k]),
       'Cette référence correspond déjà à une autre saisie.', 409);
+    if (old.kind === 'RECEIPT' && old.day === old.booked) {
+      const linkedFee = await tx.dailyEntry.findUnique({
+        where: { requestId: feeRequestId(old.id) }, select: { value: true },
+      });
+      requireValid((linkedFee?.value ?? 0) === fee,
+        'Le traitement de l’écart diffère du versement déjà enregistré.', 409);
+    }
     return { id: old.id };
   }
   const closed = await tx.dailyClosure.findUnique({ where: { day: entry.booked }, select: { day: true } });
@@ -447,14 +478,25 @@ export async function addDailyEntry(tx, input, user, today) {
     if (entry.driverId) {
       const driver = point.drivers.find(d => d.id === entry.driverId);
       requireValid(driver && driver.left > 0, 'Ce livreur n’a aucun solde à remettre pour ce jour.');
+      requireValid(!fee || fee <= driver.left - entry.value,
+        'Les frais de livraison dépassent le solde disponible après le versement.');
       requireValid(entry.value <= driver.left || (entry.kind === 'RECEIPT' && entry.note),
         'Montant supérieur au reste dû. Seul un surplus de versement justifié est accepté.');
       driverName = driver.name;
     }
   }
-  return tx.dailyEntry.create({
-    data: { ...entry, driverName, beforeClose: !originClosed, ...actorInfo(user) }, select: { id: true },
-  });
+  const data = { ...entry, driverName, beforeClose: !originClosed, ...actorInfo(user) };
+  const receipt = await tx.dailyEntry.create({ data, select: { id: true } });
+  if (fee) {
+    // Même transaction que le reçu. Les frais réduisent le solde sans mouvement de caisse.
+    await tx.dailyEntry.create({
+      data: {
+        ...data, requestId: feeRequestId(receipt.id), kind: 'DEDUCTION', value: fee,
+        mode: '', receiver: '', note: `${feeLabel} · Versement n°${receipt.id}`,
+      },
+    });
+  }
+  return receipt;
 }
 
 export async function closeDailyPoint(tx, input, user, today) {

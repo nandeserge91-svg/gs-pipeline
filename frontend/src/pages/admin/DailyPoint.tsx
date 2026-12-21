@@ -178,7 +178,7 @@ function Records({ entries }: { entries: DailyEntry[] }) {
     {fr(e.booked)} · {entryLabels[e.kind]}{e.driverName && ' · ' + e.driverName}
     {e.receiver && ' · ' + e.receiver}{e.mode && ' · ' + e.mode}
     {e.day !== e.booked && ' · Tournée du ' + fr(e.day)}
-    {e.note && ' · ' + e.note}
+    {e.isDeliveryFee ? <> · <strong>{e.note}</strong> · hors caisse</> : e.note && ' · ' + e.note}
     <small className="block">Saisie par {e.actor} le {stamp(e.createdAt)}</small>
   </>}>{money(e.value)}</Line>)}</>
 }
@@ -190,6 +190,7 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
   const left = debt?.left ?? driver?.left
   const [kind, setKind] = useState<EntryKind>(left === undefined ? 'SHIPPING' : 'RECEIPT')
   const [amount, setAmount] = useState('')
+  const [feeInput, setFeeInput] = useState('')
   const [showNote, setShowNote] = useState(false)
   const [receivedOn, setReceivedOn] = useState(() => p.archives.some(a => a.day === p.today) ? '' : p.today)
   const [error, setError] = useState('')
@@ -197,6 +198,19 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
   const withReceiver = !!debt
   const booked = debt ? receivedOn : day
   const surplus = left !== undefined && value > left
+  const quickReceipt = !!driver && !debt && !p.closure && kind === 'RECEIPT'
+  const deliveryFee = quickReceipt ? Number(feeInput) : 0
+  const validValue = Number.isSafeInteger(value) && value >= 0 && value <= 999999999
+  const gap = driver && validValue ? Math.max(0, driver.left - value) : 0
+  const maxFee = Math.min(gap, 999999999)
+  const noteLimit = quickReceipt && value === 0 && deliveryFee > 0 ? 229 : 250
+  const feeError = !quickReceipt || !feeInput ? ''
+    : !/^\d+$/.test(feeInput) || !Number.isSafeInteger(deliveryFee) ? 'Les frais doivent être un nombre entier de francs, à partir de 0.'
+    : deliveryFee > maxFee ? `Les frais de livraison ne peuvent pas dépasser ${money(maxFee)}.` : ''
+  const receiptError = !quickReceipt ? ''
+    : !validValue ? 'Saisissez un montant reçu entier de 0 à 999 999 999 F.'
+    : feeError || (!amount && deliveryFee > 0 ? 'Saisissez 0 si vous n’avez rien reçu.'
+      : amount && value === 0 && deliveryFee === 0 ? 'Indiquez un montant reçu ou des frais supérieurs à zéro.' : '')
   const needNote = surplus || ['DIRECT', 'DEDUCTION', 'EXPENSE', 'INCOME'].includes(kind)
   const buttonLabel = debt ? 'Enregistrer le règlement' : kind === 'RECEIPT' ? 'Enregistrer le versement'
     : kind === 'DIRECT' ? 'Enregistrer le paiement' : kind === 'DEDUCTION' ? 'Valider la déduction' : 'Enregistrer'
@@ -220,7 +234,9 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     const note = String(fields.get('note') || '').trim()
     const receiver = String(fields.get('receiver') || '').trim()
     const mode = String(fields.get('mode') || '')
-    if (!Number.isSafeInteger(value) || value < 1 || value > 999999999) return setError('Saisissez un montant entier en FCFA.')
+    if (receiptError) return
+    if (!amount || !validValue || (value === 0 && deliveryFee === 0)) return setError('Saisissez un montant entier en FCFA.')
+    if (note.length > noteLimit) return setError(`Limitez la note à ${noteLimit} caractères.`)
     if (withReceiver && !receiver) return setError('Précisez qui a reçu le paiement.')
     if (needNote && !note) return setError('Précisez le motif de cette écriture.')
     if (surplus && (debt || kind !== 'RECEIPT')) return setError('Ce montant dépasse le reste dû.')
@@ -228,8 +244,10 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     const ok = await save(() => dailyPointApi.add({
       day, booked, value, kind, note, driverId: debt?.driverId ?? driver?.id,
       ...(withReceiver ? { receiver, mode } : {}),
+      ...(deliveryFee > 0 ? { deliveryFee } : {}),
       revision: debt?.revision ?? p.revision,
-    }), entryLabels[kind] + ' · ' + money(value) + ' · ' + fr(booked))
+    }), entryLabels[kind] + ' · ' + money(value) + ' · ' + fr(booked)
+      + (deliveryFee > 0 ? ' · Frais de livraison ' + money(deliveryFee) : ''))
     if (ok) done()
   }
 
@@ -238,9 +256,11 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     const choose = (next: 'RECEIPT' | 'DIRECT' | 'DEDUCTION') => {
       setKind(next)
       setAmount('')
+      setFeeInput('')
       setShowNote(false)
       setError('')
     }
+    const remaining = driver.left - value - deliveryFee
     return <form className="af-pay af-quick" onSubmit={submit} key={kind}>
       {!receipt && <div className="af-flex">
         <strong>{entryLabels[kind]}</strong>
@@ -248,20 +268,54 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
       </div>}
       {kind === 'DIRECT' && <p className="af-reception">Ce paiement entre en caisse et réduit le dû. Vérifiez qu’il n’est pas déjà prépayé.</p>}
       {kind === 'DEDUCTION' && <p className="af-reception">Cette déduction réduit le dû sans mouvement de caisse.</p>}
-      <div className="af-flex af-foot">
+      {quickReceipt ? <div className="af-driver-receipt">
+        <div>
+          <label>Montant reçu (FCFA)
+            <input type="number" inputMode="numeric" min={0} max={999999999} step={1} required autoFocus
+              placeholder="0" value={amount} aria-invalid={!validValue}
+              onChange={e => { setAmount(e.target.value); setError('') }} />
+          </label>
+          <button type="button" className="af-link" onClick={() => {
+            setAmount(String(driver.left)); setFeeInput(''); setError('')
+          }}>Tout reçu · {money(driver.left)}</button>
+        </div>
+        <div>
+          <label>Frais de livraison (FCFA)
+            <input type="number" inputMode="numeric" min={0} max={maxFee} step={1}
+              placeholder="Facultatif · 0" value={feeInput} aria-invalid={!!feeError}
+              onChange={e => { setFeeInput(e.target.value); setError('') }} />
+          </label>
+          {amount && gap > 0 && gap === maxFee && deliveryFee !== gap
+            ? <button type="button" className="af-link" onClick={() => {
+                setFeeInput(String(gap)); setError('')
+              }}>Tout l’écart en frais · {money(gap)}</button>
+            : <small>Les frais réduisent la dette, hors caisse.</small>}
+        </div>
+        <div className="af-receipt-result">
+          <output aria-live="polite">
+            <small>Avant saisie · {money(driver.left)}</small>
+            {receiptError ? <span className="af-error">{receiptError}</span>
+              : surplus ? <strong className="af-amber">Surplus · {money(-remaining)}</strong>
+              : remaining === 0 ? <strong className="af-green">Soldé · Reste 0 F</strong>
+              : <strong className={amount ? 'af-amber' : ''}>Dette restante · {money(remaining)}</strong>}
+          </output>
+          <button type="submit" className="af-primary" disabled={!amount || !!receiptError}>
+            {deliveryFee > 0 ? value === 0 ? 'Enregistrer les frais' : 'Enregistrer avec frais' : buttonLabel}
+          </button>
+        </div>
+      </div> : <div className="af-flex af-foot">
         <label>{kind === 'DEDUCTION' ? 'Montant à déduire' : 'Montant reçu'} (FCFA)
-          <input type="number" inputMode="numeric" min={1} max={receipt ? 999999999 : driver.left}
+          <input type="number" inputMode="numeric" min={1} max={driver.left}
             step={1} required autoFocus placeholder="0" value={amount} onChange={e => { setAmount(e.target.value); setError('') }} />
         </label>
-        {receipt && <button type="button" className="af-link" onClick={() => { setAmount(String(driver.left)); setError('') }}>Tout reçu · {money(driver.left)}</button>}
         <strong aria-live="polite" className={surplus ? 'af-amber' : value === driver.left ? 'af-green' : ''}>
           {surplus ? 'Surplus ' + money(value - driver.left) : 'Reste ' + money(driver.left - value)}
         </strong>
         <button type="submit" className="af-primary" disabled={!amount}>{buttonLabel}</button>
-      </div>
+      </div>}
       {(needNote || showNote) && <div className="af-flex af-foot">
         <label>{needNote ? 'Motif obligatoire' : 'Note ou référence'}
-          <input name="note" maxLength={250} required={needNote} placeholder={needNote ? 'Précisez le motif' : 'Facultatif'} />
+          <input name="note" maxLength={noteLimit} required={needNote} placeholder={needNote ? 'Précisez le motif' : 'Facultatif'} />
         </label>
       </div>}
       {error && <div role="alert" className="af-error">{error}</div>}
@@ -314,6 +368,7 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
 function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDriver }) {
   const { point: p, page, go, save } = actions
   const tour = tourCounts(d)
+  const deliveryFees = total(d.entries, entry => entry.isDeliveryFee ? entry.value : 0)
   const debt = p.debts.find(item => item.day === p.day && item.driverId === d.id)
   return <div className="af-drawer">
     <h2>{d.name}</h2>
@@ -321,7 +376,9 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
       <span>Livraisons locales ({d.deliveries.length}) <strong>{money(d.gross)}</strong></span>
       <span>Prépayé <strong>− {money(d.prepaid)}</strong></span>
       <span>Payé au bureau <strong>− {money(d.direct)}</strong></span>
-      <span>Déductions validées <strong>− {money(d.deduction)}</strong></span>
+      <span>Déductions validées <strong>− {money(d.deduction)}</strong>
+        {deliveryFees > 0 && <> dont <strong>{money(deliveryFees)}</strong> de frais de livraison</>}
+      </span>
       <span>À remettre <strong>{money(d.due)}</strong></span>
     </div>
     {d.prepaid > 0 && <div className="af-note af-watch">{money(d.prepaid)} déjà déduits sur les commandes, hors caisse du jour. Ne les saisissez pas à nouveau.</div>}
@@ -329,7 +386,7 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
       <summary>{d.warnings.length} point{d.warnings.length > 1 && 's'} à vérifier</summary>
       {d.warnings.map((w, i) => <div key={i}>{w}</div>)}
     </details>}
-    {!p.closure && d.left > 0 && <EntryForm point={p} save={save} driver={d}
+    {!p.closure && d.left > 0 && <EntryForm key={d.left} point={p} save={save} driver={d}
       done={() => page.returnDay ? go('Alertes', {day: page.returnDay}) : go('Livreurs')} />}
     <details open={page.from === 'Alertes' && !page.returnDay}>
       <summary>Détail des livraisons et des retours</summary>
