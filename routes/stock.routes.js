@@ -6,17 +6,13 @@ import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 const router = express.Router();
 import prisma from '../config/prisma.js';
 import { startOfAppDay, endOfAppDay, startOfNextAppDay } from '../utils/appDayBounds.js';
+import { ordersPourComptageTournee, tourneeCounts } from '../services/tournee-counts.service.js';
 
 router.use(authenticate);
 
 const TOURNEE_REFUSED_STATUSES = ['REFUSEE', 'ANNULEE_LIVRAISON'];
 const TOURNEE_ALERTS_START_YMD = '2026-08-03';
 const TOURNEE_ALERTS_START_DATE = startOfAppDay(TOURNEE_ALERTS_START_YMD);
-
-/** Colis encore concernés par la tournée (hors commandes annulées avant tournée ou repassées en VALIDEE). */
-function ordersPourComptageTournee(orders) {
-  return orders.filter((o) => !['VALIDEE', 'ANNULEE'].includes(o.status));
-}
 
 /** Seules les livraisons locales doivent alimenter les alertes de retour magasin. */
 function ordersLocalesPourAlerte(orders) {
@@ -85,16 +81,13 @@ router.get('/tournees', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK')
     // Calculer les statistiques pour chaque tournée
     const now = new Date();
     const tourneesWithStats = deliveryLists.map(list => {
-      const ordresTournee = ordersPourComptageTournee(list.orders);
-      const ordresLocauxAlerte = ordersLocalesPourAlerte(list.orders);
+      const {
+        orders: ordresTournee, given: colisRemis, delivered: livrees, remaining: colisRestants
+      } = tourneeCounts(list);
       const totalOrders = ordresTournee.length;
-      const livrees = ordresTournee.filter(o => o.status === 'LIVREE').length;
       const refusees = ordresTournee.filter(o => o.status === 'REFUSEE').length;
       const annulees = ordresTournee.filter(o => o.status === 'ANNULEE_LIVRAISON').length;
       const enAttente = ordresTournee.filter(o => o.status === 'ASSIGNEE').length;
-      const retournes = ordresTournee.filter(o => o.status === 'RETOURNE').length;
-      const colisRemisBrut = list.tourneeStock?.colisRemis || totalOrders;
-      const colisRemis = Math.min(colisRemisBrut, totalOrders);
       
       // Calcul de la durée des colis chez le livreur
       let joursChezLivreur = 0;
@@ -105,19 +98,11 @@ router.get('/tournees', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK')
       }
       const remiseEligibleAlerte = dateRemise && new Date(dateRemise) >= TOURNEE_ALERTS_START_DATE;
       
-      // Colis restants (non livrés et non retournés)
-      const colisRestants = list.tourneeStock?.colisRetourConfirme 
-        ? 0 
-        : Math.max(0, colisRemis - livrees - retournes);
-
-      const colisLocauxRemis = Math.min(colisRemisBrut, ordresLocauxAlerte.length);
-      const colisLocauxLivres = ordresLocauxAlerte.filter(o => o.status === 'LIVREE').length;
-      const colisLocauxRetournes = ordresLocauxAlerte.filter(o => o.status === 'RETOURNE').length;
-      const colisLocauxRestants = list.tourneeStock?.colisRetourConfirme
-        ? 0
-        : Math.max(0, colisLocauxRemis - colisLocauxLivres - colisLocauxRetournes);
-      
       // Alertes : uniquement les livraisons locales encore chez le livreur.
+      const { remaining: colisLocauxRestants } = tourneeCounts({
+        orders: list.orders.filter(o => o.deliveryType === 'LOCAL'),
+        tourneeStock: list.tourneeStock
+      });
       const alerteRetard = remiseEligibleAlerte && joursChezLivreur > 2 && colisLocauxRestants > 0; // Plus de 2 jours
       const alerteCritique = remiseEligibleAlerte && joursChezLivreur > 5 && colisLocauxRestants > 0; // Plus de 5 jours
 

@@ -30,10 +30,11 @@ export interface DailyDriver {
   id: number
   name: string
   given: number
+  tour?: {given: number; delivered: number; remaining: number}
   unmatched?: number
   returned: number
   open: number
-  deliveries: {id: number; ref: string; product: string; amount: number; prepaid: number}[]
+  deliveries: {id: number; ref: string; product: string; amount: number; prepaid: number; deliveryDay?: string | null; tourDay?: string | null}[]
   warnings: string[]
   gross: number
   prepaid: number
@@ -49,6 +50,8 @@ export interface Debt {
   driverId: number
   driverName: string
   initial: number
+  supplement: number
+  lateDeliveries: DailyDriver['deliveries']
   left: number
   age: number
   entries: DailyEntry[]

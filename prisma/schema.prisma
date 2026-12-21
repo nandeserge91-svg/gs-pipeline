@@ -780,6 +780,8 @@ model DailyEntry {
   requestId  String   @unique @db.Uuid
   day        String   @db.VarChar(10)
   booked     String   @db.VarChar(10)
+  // Distingue le versement affecté avant clôture d'un règlement de dette.
+  beforeClose Boolean @default(false)
   kind       String   @db.VarChar(16)
   driverId   Int?
   driverName String   @default("")
@@ -825,6 +827,7 @@ model DailyDebt {
 model ClosedDelivery {
   orderId    Int          @id
   day        String       @db.VarChar(10)
+  supplement Json?
   closure    DailyClosure @relation(fields: [day], references: [day], onDelete: Restrict)
 
   @@index([day])

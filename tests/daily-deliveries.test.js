@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadDailyDrivers } from '../services/daily-deliveries.service.js';
+import { deliveryLine, loadDailyDrivers } from '../services/daily-deliveries.service.js';
 
 const day = '2026-12-21';
 const start = new Date('2026-12-21T00:00:00Z');
@@ -22,37 +22,33 @@ function handover(id, orders, changes = {}) {
 function order(id, changes = {}) {
   return {
     id, orderReference: 'T-' + id, produitNom: 'Article', montant: 7500, quantite: 3,
-    deliveryType: 'LOCAL', status: 'ASSIGNEE', deliverer: driver, delivererId: driver.id,
+    deliveryType: 'LOCAL', status: 'ASSIGNEE', delivererId: driver.id,
     statusHistory: [], ...changes
   };
 }
 
 function delivered(id, changes = {}) {
-  return order(id, {
-    status: 'LIVREE', deliveredAt: late, deliveryList: { deliverer: driver, tourneeStock: {
-      colisRemisConfirme: true, colisRemisAt: start, colisRemis: 1
-    } }, ...changes
-  });
+  return order(id, { status: 'LIVREE', deliveredAt: late, ...changes });
 }
 
 // Simule les prédicats Prisma sur des dates réelles et vérifie qu'aucune
 // donnée client n'est nécessaire au calcul.
-function database(stocks, orders) {
+function database(stocks, selected = day) {
   return {
-    tourneeStock: { findMany: async ({ where, select }) => {
-      assert.deepEqual(where, { colisRemisConfirme: true, colisRemisAt: { gte: start, lt: end } });
+    deliveryList: { findMany: async ({ where, select }) => {
+      const midnight = new Date(selected + 'T00:00:00Z');
+      assert.deepEqual(where, { date: { gte: midnight, lt: new Date(+midnight + 86400000) } });
       assert.doesNotMatch(JSON.stringify(select), /telephone|clientNom|clientAdresse/i);
-      const history = select.deliveryList.select.orders.select.statusHistory.where;
+      assert.equal(select.date, true);
+      for (const key of ['id', 'delivererId', 'status', 'deliveryType', 'orderReference', 'produitNom',
+        'montant', 'montantPaye', 'montantRestant', 'deliveredAt']) {
+        assert.equal(select.orders.select[key], true, key);
+      }
+      const history = select.orders.select.statusHistory.where;
       assert.equal(history.newStatus, 'RETOURNE');
       assert.match(history.comment, /réceptionné physiquement/);
-      assert.deepEqual(history.createdAt, where.colisRemisAt);
-      return stocks.filter(s => s.colisRemisConfirme && s.colisRemisAt >= start && s.colisRemisAt < end);
-    } },
-    order: { findMany: async ({ where, select }) => {
-      assert.deepEqual(where, { status: 'LIVREE', deliveryType: 'LOCAL', deliveredAt: { gte: start, lt: end } });
-      assert.doesNotMatch(JSON.stringify(select), /telephone|clientNom|clientAdresse/i);
-      return orders.filter(o => o.status === where.status && o.deliveryType === where.deliveryType &&
-        o.deliveredAt >= start && o.deliveredAt < end);
+      return stocks.map(s => ({ ...s.deliveryList, id: s.deliveryListId, date: s.date ?? start, tourneeStock: s }))
+        .filter(list => list.date >= where.date.gte && list.date < where.date.lt);
     } }
   };
 }
@@ -61,38 +57,40 @@ test('jour Abidjan strict, sans lecture pour une date impossible', async () => {
   for (const wrong of ['2026-02-29', '21/12/2026', '2026-13-01', null]) {
     await assert.rejects(loadDailyDrivers({}, wrong), RangeError);
   }
-  assert.deepEqual(await loadDailyDrivers(database([], []), day), []);
+  assert.deepEqual(await loadDailyDrivers(database([]), day), []);
 });
 
-test('remise seule et livraison d’une tournée antérieure, sans doublon ni multiplication par la quantité', async () => {
+test('tournée du 19 livrée le 21, montant dû uniquement le 19, sans doublon ni multiplication par la quantité', async () => {
+  const earlierDay = '2026-12-19';
+  const earlierDate = new Date(earlierDay + 'T09:00:00Z');
   const stock = handover(4, [order(1), order(2)]);
-  const earlier = delivered(8, {
-    deliverer: other, delivererId: other.id, deliveredAt: start,
-    deliveryList: { deliverer: other, tourneeStock: { colisRemis: 1, colisRemisConfirme: true, colisRemisAt: before } }
-  });
-  const results = await loadDailyDrivers(database([
-    handover(1, [order(6)], { colisRemisConfirme: false }),
-    handover(2, [earlier], { colisRemisAt: before }), stock, stock,
-    handover(3, [order(7)], { colisRemisAt: end })
-  ], [earlier, earlier]), day);
-  assert.deepEqual(results, [
-    { id: 1, name: 'Test Un', given: 2, returned: 0, open: 2, deliveries: [], warnings: [] },
-    { id: 2, name: 'Test Deux', given: 0, returned: 0, open: 0, warnings: [],
-      deliveries: [{ id: 8, ref: 'T-8', product: 'Article', amount: 7500, prepaid: 0 }] }
+  const earlier = delivered(8, { delivererId: other.id, deliveredAt: start });
+  const first = handover(2, [earlier], { date: earlierDate, colisRemisAt: before });
+  first.deliveryList.deliverer = other;
+  const records = [first, first, stock, stock, handover(3, [delivered(7)], { date: end })];
+  assert.deepEqual(await loadDailyDrivers(database(records), day), [
+    { id: 1, name: 'Test Un', given: 2, returned: 0, open: 2, tour: { given: 2, delivered: 0, remaining: 2 }, deliveries: [], warnings: [] }
+  ]);
+  assert.deepEqual(await loadDailyDrivers(database(records, earlierDay), earlierDay), [
+    { id: 2, name: 'Test Deux', given: 1, returned: 0, open: 0, warnings: [],
+      tour: { given: 1, delivered: 1, remaining: 0 },
+      deliveries: [{ id: 8, ref: 'T-8', product: 'Article', amount: 7500, prepaid: 0, deliveryDay: day, tourDay: earlierDay }] }
   ]);
 });
 
-test('le statut courant reste nécessaire, seuls les flux locaux livrés dans la journée sont encaissables', async () => {
+test('seules les commandes locales actuellement livrées de la tournée alimentent le dû', async () => {
   const today = delivered(2);
   const tomorrow = delivered(3, { deliveredAt: end });
   const corrected = delivered(4, { status: 'REFUSEE' });
-  const expedition = delivered(5, { deliveryType: 'EXPEDITION' });
+  const expedition = delivered(5, { deliveryType: 'EXPEDITION', montantPaye: 7500 });
   const express = delivered(6, { deliveryType: 'EXPRESS', status: 'EXPRESS_LIVRE' });
   const [row] = await loadDailyDrivers(database([
     handover(1, [today, tomorrow, corrected]), handover(2, [expedition]), handover(3, [express])
-  ], [today, tomorrow, corrected, expedition, express, delivered(7, { deliveredAt: before })]), day);
-  assert.deepEqual(row.deliveries.map(o => o.id), [2]);
-  assert.deepEqual([row.given, row.returned, row.open], [3, 0, 2]);
+  ]), day);
+  assert.deepEqual(row.deliveries.map(o => o.id), [2, 3]);
+  // L'expédition LIVREE reste dans les compteurs physiques de la tournée.
+  assert.deepEqual(row.tour, { given: 5, delivered: 3, remaining: 2 });
+  assert.deepEqual([row.given, row.returned, row.open], [5, 0, 2]);
 });
 
 test('un refus, une annulation et un retour déclaré par le livreur restent ouverts sans réception magasin', async () => {
@@ -104,22 +102,22 @@ test('un refus, une annulation et un retour déclaré par le livreur restent ouv
   const refused = order(3, { status: 'REFUSEE' });
   const cancelled = order(4, { status: 'ANNULEE_LIVRAISON' });
   const partial = handover(1, [received, declared, refused, cancelled], { colisRetour: 2 });
-  const [row] = await loadDailyDrivers(database([partial], []), day);
-  assert.deepEqual([row.returned, row.open], [1, 3]);
+  const [row] = await loadDailyDrivers(database([partial]), day);
+  assert.deepEqual([row.returned, row.open], [1, 2]);
   assert.match(row.warnings.join(), /sans réception/);
   const closed = { ...partial, colisRetourAt: late, colisRetourConfirme: true, colisRetour: 4 };
-  const [full] = await loadDailyDrivers(database([closed], []), day);
+  const [full] = await loadDailyDrivers(database([closed]), day);
   assert.deepEqual([full.returned, full.open], [4, 0]);
-  const [later] = await loadDailyDrivers(database([{ ...closed, colisRetourAt: end }], []), day);
-  assert.deepEqual([later.returned, later.open], [1, 3]);
+  const [later] = await loadDailyDrivers(database([{ ...closed, colisRetourAt: end }]), day);
+  assert.deepEqual([later.returned, later.open], [4, 0]);
 });
 
 test('une clôture automatique par retour individuel ne confirme pas les déclarations du livreur', async () => {
   const declared = order(1, { status: 'RETOURNE', retourneAt: new Date(+start + 5000) });
   const received = order(2, { status: 'RETOURNE', retourneAt: late, statusHistory: [{ changedBy: 12, createdAt: late }] });
   const automatic = handover(1, [declared, received], { colisRetourAt: late, colisRetourConfirme: true, colisRetour: 2 });
-  const [row] = await loadDailyDrivers(database([automatic], []), day);
-  assert.deepEqual([row.returned, row.open], [1, 1]);
+  const [row] = await loadDailyDrivers(database([automatic]), day);
+  assert.deepEqual([row.returned, row.open], [1, 0]);
   assert.match(row.warnings.join(), /sans réception/);
 });
 
@@ -127,24 +125,24 @@ test('aucun reliquat négatif ni compensation entre tournées, même en cas de r
   const [row] = await loadDailyDrivers(database([
     handover(1, [delivered(1)], { colisRemis: 0 }),
     handover(2, [order(2), order(3)], { colisRemis: 1 })
-  ], [delivered(1)]), day);
-  assert.deepEqual([row.given, row.open], [1, 1]);
-  assert.match(row.warnings.join(), /écart/);
+  ]), day);
+  assert.deepEqual([row.given, row.open], [2, 1]);
+  assert.match(row.warnings.join(), /0 colis confirmés/);
 });
 
-test('remises détachées ou mixtes visibles à part sans créer de créance ni de fausse alerte à zéro', async () => {
+test('remises détachées à part, listes mixtes dans les compteurs sans ajouter de créance', async () => {
   const [row] = await loadDailyDrivers(database([
     handover(1, [delivered(1)]),
     handover(2, [], { colisRemis: 3 }),
     handover(3, [order(3), order(4, { deliveryType: 'EXPRESS' })]),
     handover(4, []),
-  ], [delivered(1)]), day);
-  assert.equal(row.unmatched, 5);
-  assert.equal(row.warnings.length, 2);
-  assert.equal(row.given, 1);
-  assert.equal(row.open, 0);
+  ]), day);
+  assert.equal(row.unmatched, 3);
+  assert.equal(row.warnings.length, 1);
+  assert.equal(row.given, 3);
+  assert.equal(row.open, 2);
   assert.equal(row.deliveries.length, 1);
-  assert.deepEqual(await loadDailyDrivers(database([handover(5, [])], []), day), []);
+  assert.equal((await loadDailyDrivers(database([handover(5, [])]), day))[0].warnings.length, 0);
 });
 
 test('une seule avance explicite, même avec un solde, et aucun encaissement négatif', async () => {
@@ -154,21 +152,34 @@ test('une seule avance explicite, même avec un solde, et aucun encaissement né
     delivered(2, { montantRestant: 6000 }),
     delivered(1, { montantPaye: 1500, montantRestant: 6000 })
   ];
-  const [row] = await loadDailyDrivers(database([], orders), day);
+  const [row] = await loadDailyDrivers(database([handover(1, orders)]), day);
   assert.deepEqual(row.deliveries.map(o => [o.id, o.amount, o.prepaid]), [
     [1, 7500, 1500], [2, 7500, 0], [3, 0, 0], [4, 7500, 7500]
   ]);
   assert.match(row.warnings.join(), /plafonnée/);
   assert.match(row.warnings.join(), /solde enregistré incohérent/);
-  assert.deepEqual(await loadDailyDrivers(database([], orders.reverse()), day), [row]);
+  assert.deepEqual(await loadDailyDrivers(database([handover(1, orders.reverse())]), day), [row]);
 });
 
 test('les anomalies de rattachement restent visibles, sans attribuer la dette à un autre livreur', async () => {
-  const [row] = await loadDailyDrivers(database([], [
-    delivered(1, { deliveryList: null }), delivered(2, { deliverer: null }),
-    delivered(3, { deliverer: { ...other, role: 'ADMIN' } })
-  ]), day);
+  const mixed = handover(1, [
+    delivered(1), delivered(2, { delivererId: null }), delivered(3, { delivererId: other.id })
+  ], { colisRemisConfirme: false });
+  const admin = handover(2, [delivered(4, { delivererId: other.id })]);
+  admin.deliveryList.deliverer = { ...other, role: 'ADMIN' };
+  const [row, invalid] = await loadDailyDrivers(database([mixed, admin]), day);
   assert.deepEqual(row.deliveries.map(o => o.id), [1]);
   assert.match(row.warnings.join(), /sans remise confirmée/);
   assert.equal(row.warnings.filter(w => w.includes('montant exclu')).length, 2);
+  assert.equal(invalid.deliveries.length, 0);
+  assert.match(invalid.warnings.join(), /montant exclu/);
+});
+
+test('une livraison sans horodatage reste au jour de la tournée avec un avertissement', async () => {
+  const item = delivered(9, { deliveredAt: null });
+  const [row] = await loadDailyDrivers(database([handover(2, [item])]), day);
+  assert.deepEqual(row.deliveries, [deliveryLine({ ...item, deliveryList: { date: start } }, [])]);
+  assert.equal(row.deliveries[0].tourDay, day);
+  assert.equal(row.deliveries[0].deliveryDay, null);
+  assert.match(row.warnings.join(), /sans date/);
 });

@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
@@ -29,6 +29,7 @@ const stamp = (date: string) => new Date(date).toLocaleString('fr-FR', { timeZon
 const today = () => new Date().toISOString().slice(0, 10) // Abidjan est en UTC toute l’année.
 const shift = (day: string, n: number) => new Date(Date.parse(day) + n * 86_400_000).toISOString().slice(0, 10)
 const debtKey = (d: Debt) => d.day + '-' + d.driverId
+const debtAmount = (d: Debt) => d.initial + (d.supplement ?? 0)
 const total = <T,>(items: T[], value: (item: T) => number) => items.reduce((sum, item) => sum + value(item), 0)
 const driverKinds: EntryKind[] = ['RECEIPT', 'DIRECT', 'DEDUCTION']
 const cashKinds: EntryKind[] = ['SHIPPING', 'NANDE', 'EXPENSE', 'UTB', 'INCOME']
@@ -63,38 +64,106 @@ function Metric({ label, value, tone, children }: { label: string; value: number
   </div>
 }
 
+// Les instantanés antérieurs au suivi par tournée ne contiennent pas encore « tour ».
+function tourCounts(d: DailyDriver) {
+  return d.tour ?? { given: d.given, delivered: d.given ? d.deliveries.length : 0, remaining: d.open }
+}
+
+const hasTour = (d: DailyDriver) => !!d.tour || d.given > 0
+const cashOnly = (d: DailyDriver) => !hasTour(d) && d.deliveries.length > 0
+
+function DriverCount({ point: p }: { point: Point }) {
+  const tours = p.drivers.filter(hasTour).length
+  const extra = p.drivers.filter(cashOnly).length
+  return <span>{tours} livreur{tours > 1 && 's'} en tournée
+    {extra > 0 && ' · ' + extra + ' autre' + (extra > 1 ? 's' : '') + ' sans tournée associée'}
+  </span>
+}
+
+function TourSummary({ point: p }: { point: Point }) {
+  const tours = p.drivers.filter(hasTour).map(tourCounts)
+  const given = total(tours, t => t.given)
+  const delivered = total(tours, t => t.delivered)
+  const remaining = total(tours, t => t.remaining)
+  const percent = given ? delivered / given * 100 : 0
+  const locals = total(p.drivers, d => d.deliveries.length)
+  const legacy = !!p.closure && p.drivers.some(d => !d.tour && d.given > 0)
+  return <>
+    <section aria-label="Indicateurs des tournées">
+      <h3 className="af-basis">Tournées du {fr(p.day)} <small>· {legacy ? 'Chiffres archivés à la clôture' : 'Tous types de livraison'}</small></h3>
+      <div className="af-logistics">
+        <div><span>Colis remis</span><b>{fmt(given)}</b></div>
+        <div><span>Livrés</span><b className="af-green">{fmt(delivered)}</b></div>
+        <div><span>Restants</span><b className={remaining ? 'af-amber' : ''}>{fmt(remaining)}</b></div>
+        <div><span>Taux de livraison</span>
+          <b className={percent >= 80 ? 'af-green' : percent >= 60 ? 'af-amber' : given ? 'af-red' : ''}>
+            {percent.toFixed(1).replace('.', ',')} %
+          </b>
+        </div>
+      </div>
+    </section>
+    <h3 className="af-basis">Montants des tournées du {fr(p.day)} · {locals} livraison{locals > 1 ? 's locales' : ' locale'}
+      <small className="block">Le montant dû suit la date de tournée, quelle que soit la date de livraison. La caisse suit la date de réception des fonds.</small>
+    </h3>
+  </>
+}
+
+function DeliveryLines({ deliveries }: Pick<DailyDriver, 'deliveries'>) {
+  return <>{deliveries.map(o => <Line key={o.id} label={<>
+    {o.ref} · {o.product}{o.prepaid > 0 && ' · Prépayé ' + money(o.prepaid)}
+    {(o.tourDay !== undefined || o.deliveryDay !== undefined) && <small className="block">
+      {o.tourDay ? 'Tournée du ' + fr(o.tourDay) : 'Date de tournée inconnue'}
+      {' · '}{o.deliveryDay ? 'Livré le ' + fr(o.deliveryDay) : 'Date de livraison inconnue'}
+    </small>}
+  </>}>{money(o.amount)}</Line>)}</>
+}
+
+function Supplement({ debt }: { debt: Debt }) {
+  if (!debt.lateDeliveries?.length && !debt.supplement) return null
+  return <div className="af-supplement">
+    <div className="af-flex"><strong>Livraisons après clôture · tournée du {fr(debt.day)}</strong>
+      <b>+ {money(debt.supplement)}</b></div>
+    <DeliveryLines deliveries={debt.lateDeliveries ?? []} />
+    <small>Le complément net s’ajoute au solde de la tournée. Le bilan clôturé reste inchangé.</small>
+  </div>
+}
+
 function Metrics({ point: p, tab }: { point: Point; tab: Tab }) {
   if (tab === 'Dettes') {
     const initial = total(p.debts, d => d.initial)
+    const supplements = total(p.debts, d => d.supplement ?? 0)
     const pending = p.debts.filter(d => d.left > 0)
     const balance = total(pending, d => d.left)
     const people = new Set(pending.map(d => d.driverId)).size
     return <div className="af-panel">
-      <Metric label="Dettes à la clôture" value={initial}>{p.debts.length} soldes cumulés</Metric>
-      <Metric label="Récupéré depuis" value={initial - balance} tone="af-green">Règlements tardifs</Metric>
+      <Metric label="Dettes et compléments" value={initial + supplements}>{money(initial)} à la clôture + {money(supplements)} de compléments</Metric>
+      <Metric label="Récupéré depuis" value={total(p.debts, d => total(d.entries, e => e.value))} tone="af-green">Règlements après clôture</Metric>
       <Metric label="Encore dû" value={balance} tone={balance ? 'af-amber' : 'af-green'}>{people} livreur{people > 1 && 's'}</Metric>
     </div>
   }
   if (!p.drivers.length) return null
   const count = p.drivers.filter(d => d.left > 0).length
   const rate = p.due > 0 ? Math.max(0, Math.round((p.paid - p.excess) / p.due * 100)) : 0
-  return <div className="af-panel">
-    <Metric label="À remettre" value={p.due}>Après déductions</Metric>
-    <Metric label={p.closure ? 'Reçu à la clôture' : 'Versements reçus'} value={p.paid} tone="af-green">
-      {rate} % récupérés<div className="af-line" aria-hidden="true"><div style={{ width: rate + '%' }} /></div>
-    </Metric>
-    <Metric label={p.closure ? 'Reporté en dette' : 'Reste à recevoir'} value={p.left} tone={p.left ? 'af-amber' : 'af-green'}>
-      {count ? count + (p.closure ? ' soldes reportés' : ' à solder') : 'Tout est réglé'}
-      {p.excess > 0 && ' · Surplus ' + money(p.excess)}
-    </Metric>
-  </div>
+  return <>
+    {tab === 'Livreurs' && <TourSummary point={p} />}
+    <div className="af-panel">
+      <Metric label="À remettre" value={p.due}>Tournées du {fr(p.day)}</Metric>
+      <Metric label={p.closure ? 'Reçu à la clôture' : 'Versements reçus'} value={p.paid} tone="af-green">
+        {rate} % récupérés<div className="af-line" aria-hidden="true"><div style={{ width: rate + '%' }} /></div>
+      </Metric>
+      <Metric label={p.closure ? 'Reporté en dette' : 'Reste à recevoir'} value={p.left} tone={p.left ? 'af-amber' : 'af-green'}>
+        {count ? count + (p.closure ? ' soldes reportés' : ' à solder') : p.closure ? 'Aucun solde à la clôture' : 'Tout est réglé'}
+        {p.excess > 0 && ' · Surplus ' + money(p.excess)}
+      </Metric>
+    </div>
+  </>
 }
 
 function Records({ entries }: { entries: DailyEntry[] }) {
   return <>{entries.map(e => <Line key={e.id} label={<>
     {fr(e.booked)} · {entryLabels[e.kind]}{e.driverName && ' · ' + e.driverName}
     {e.receiver && ' · ' + e.receiver}{e.mode && ' · ' + e.mode}
-    {e.day !== e.booked && ' · Point du ' + fr(e.day)}
+    {e.day !== e.booked && ' · Tournée du ' + fr(e.day)}
     {e.note && ' · ' + e.note}
     <small className="block">Saisie par {e.actor} le {stamp(e.createdAt)}</small>
   </>}>{money(e.value)}</Line>)}</>
@@ -107,16 +176,27 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
   const left = debt?.left ?? driver?.left
   const [kind, setKind] = useState<EntryKind>(left === undefined ? 'SHIPPING' : 'RECEIPT')
   const [amount, setAmount] = useState('')
-  const [booked, setBooked] = useState(() => debt ? (p.archives.some(a => a.day === p.today) ? '' : p.today) : day)
+  const [receivedOn, setReceivedOn] = useState(() => p.archives.some(a => a.day === p.today) ? '' : p.today)
   const [error, setError] = useState('')
   const value = Number(amount)
   const withReceiver = kind === 'RECEIPT' || kind === 'DIRECT'
+  const booked = withReceiver ? receivedOn : day
   const surplus = left !== undefined && value > left
   const needNote = surplus || ['DIRECT', 'DEDUCTION', 'EXPENSE', 'INCOME'].includes(kind)
   const buttonLabel = debt ? 'Enregistrer le règlement' : kind === 'RECEIPT' ? 'Enregistrer le versement'
     : kind === 'DIRECT' ? 'Enregistrer le paiement' : kind === 'DEDUCTION' ? 'Valider la déduction' : 'Enregistrer'
   const minDate = debt ? shift(day, 1) : day
-  if (minDate > p.today) return <div className="af-note af-watch">Un règlement tardif pourra être saisi à partir du {fr(minDate)}.</div>
+  const openDates = useMemo(() => {
+    const closed = new Set(p.archives.map(a => a.day))
+    const dates: string[] = []
+    if (withReceiver) {
+      for (let current = p.today; current >= minDate; current = shift(current, -1)) {
+        if (!closed.has(current)) dates.push(current)
+      }
+    }
+    return dates
+  }, [p.today, minDate, p.archives, withReceiver])
+  if (debt && !openDates.length) return <div className="af-note af-watch">Aucune caisse ouverte depuis cette clôture. Le règlement pourra être saisi le jour de sa réception sur une caisse ouverte.</div>
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -129,8 +209,7 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     if (withReceiver && !receiver) return setError('Précisez qui a reçu le paiement.')
     if (needNote && !note) return setError('Précisez le motif de cette écriture.')
     if (surplus && (debt || kind !== 'RECEIPT')) return setError('Ce montant dépasse le reste dû.')
-    if (debt && (!booked || booked < minDate || booked > p.today)) return setError('Vérifiez la date de réception.')
-    if (debt && p.archives.some(a => a.day === booked)) return setError('Cette caisse est clôturée. Sélectionnez un jour de réception ouvert.')
+    if (withReceiver && !openDates.includes(booked)) return setError('Sélectionnez une date de réception dont la caisse est ouverte.')
     const ok = await save(() => dailyPointApi.add({
       day, booked, value, kind, note, driverId: debt?.driverId ?? driver?.id,
       ...(withReceiver ? { receiver, mode } : {}),
@@ -149,9 +228,6 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
       <span className="af-muted">{fr(day)} · Abidjan</span>
     </div>}
     {kind === 'DIRECT' && <div className="af-note af-watch af-foot">Ce paiement entre en caisse et réduit le dû du livreur. Vérifiez qu’il ne figure pas déjà dans les montants prépayés.</div>}
-    {kind === 'RECEIPT' && !debt && day < p.today && <div className="af-note af-foot">
-      Cette somme entrera dans la caisse du {fr(day)}. Pour un règlement reçu plus tard, clôturez d’abord cette journée puis utilisez l’onglet Dettes.
-    </div>}
     {kind === 'DEDUCTION' && <div className="af-note af-foot">La déduction réduit le dû du livreur sans mouvement de caisse.</div>}
     <div className="af-form" key={kind}>
       <label>Montant{withReceiver ? ' reçu' : ''} (FCFA)
@@ -161,9 +237,14 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
         <label>Reçu par<input name="receiver" maxLength={80} required placeholder="Nom ou dépôt direct" /></label>
         <label>Mode<select name="mode" required>{paymentModes.map(m => <option key={m}>{m}</option>)}</select></label>
       </>}
-      {debt && <label>Date de réception<input type="date" required min={minDate} max={p.today} value={booked} onChange={e => setBooked(e.target.value)} /></label>}
-      {!debt && withReceiver && <label>Date de réception<input type="date" value={day} readOnly /></label>}
+      {withReceiver && <label>Date de réception
+        <select required value={booked} onChange={e => { setReceivedOn(e.target.value); setError('') }}>
+          <option value="" disabled>Choisir une date</option>
+          {openDates.map(date => <option value={date} key={date}>{fr(date)}{date === p.today && ' · Aujourd’hui'}</option>)}
+        </select>
+      </label>}
     </div>
+    {withReceiver && <p className="af-reception" aria-live="polite">Tournée du {fr(day)} · {booked ? 'Encaissement le ' + fr(booked) : 'Choisissez une date de réception'}. Seules les caisses ouvertes sont proposées.</p>}
     <div className="af-flex af-foot">
       <label key={kind}>{needNote ? 'Motif obligatoire' : 'Note ou référence'}<input name="note" maxLength={250} required={needNote} placeholder={needNote ? 'Précisez le motif' : 'Facultatif'} /></label>
       <strong aria-live="polite">{left === undefined ? 'Nouveau net ' + money(p.net + (outflow(kind) ? -value : value))
@@ -176,11 +257,12 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
 
 function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDriver }) {
   const { point: p, page, go, save } = actions
+  const tour = tourCounts(d)
   const debt = p.debts.find(item => item.day === p.day && item.driverId === d.id)
   return <div className="af-drawer">
     <h2>{d.name}</h2>
     <div className="af-facts">
-      <span>Livrées <strong>{money(d.gross)}</strong></span>
+      <span>Livraisons locales ({d.deliveries.length}) <strong>{money(d.gross)}</strong></span>
       <span>Prépayé <strong>− {money(d.prepaid)}</strong></span>
       <span>Payé au bureau <strong>− {money(d.direct)}</strong></span>
       <span>Déductions validées <strong>− {money(d.deduction)}</strong></span>
@@ -193,16 +275,20 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
     </details>}
     <details open={page.from === 'Alertes'}>
       <summary>Détail des livraisons et des retours</summary>
-      <p className="af-muted af-foot">Les livraisons incluent les colis remis les jours précédents. Les retours et le reste en tournée concernent les colis remis ce jour.</p>
-      <Line label="Colis remis">{d.given}</Line>
+      {hasTour(d) && <>
+        <Line label="Colis remis">{tour.given}</Line>
+        <Line label="Colis livrés">{tour.delivered}</Line>
+        <Line label="Colis restants">{tour.remaining}</Line>
+      </>}
       {!!d.unmatched && <Line label="Remises non rapprochées, hors total" tone="af-amber">{d.unmatched}</Line>}
-      <Line label="Retours confirmés au stock">{d.returned}</Line>
-      <Line label="Colis encore en tournée">{d.open}</Line>
-      {d.deliveries.map(o => <Line key={o.id} label={o.ref + ' · ' + o.product + (o.prepaid ? ' · Prépayé ' + money(o.prepaid) : '')}>{money(o.amount)}</Line>)}
+      <Line label="Retours physiques confirmés au stock">{d.returned}</Line>
+      <h3 className="af-foot">Livraisons locales de la tournée du {fr(p.day)} ({d.deliveries.length})</h3>
+      <DeliveryLines deliveries={d.deliveries} />
     </details>
-    {d.entries.length > 0 && <details open><summary>Écritures du jour ({d.entries.length})</summary><Records entries={d.entries} /></details>}
+    {d.entries.length > 0 && <details open><summary>Écritures de la tournée ({d.entries.length})</summary><Records entries={d.entries} /></details>}
     {!p.closure && d.left > 0 && <EntryForm point={p} save={save} driver={d} done={() => go('Livreurs')} />}
     {debt && <>
+      <Supplement debt={debt} />
       {debt.entries.length > 0 && <details open><summary>Règlements ultérieurs</summary><Records entries={debt.entries} /></details>}
       <div className="af-flex af-foot">{debt.left > 0 ? <>
         <span className="af-pill">Solde actuel {money(debt.left)}</span>
@@ -215,28 +301,48 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
 
 function Drivers(actions: Actions) {
   const { point: p, page, go } = actions
-  if (!p.drivers.length) return <div className="af-empty">Aucune tournée locale pour le {fr(p.day)}.</div>
+  const debts = p.closure ? p.debts.filter(d => d.day === p.day) : []
+  const supplements = debts.filter(d => d.lateDeliveries?.length || d.supplement)
+  const missing = supplements.filter(item => !p.drivers.some(d => d.id === item.driverId))
+  if (!p.drivers.length && !supplements.length) return <div className="af-empty">Aucune tournée ni livraison locale pour le {fr(p.day)}.</div>
   const unmatched = total(p.drivers, d => d.unmatched || 0)
   return <>
     {unmatched > 0 && <div className="af-total af-flex">
-      <span className="af-amber">{unmatched} colis hors total des remises locales · rattachement à vérifier</span>
+      <span className="af-amber">{unmatched} colis hors total des tournées · rattachement à vérifier</span>
       <button className="af-link" onClick={() => go('Alertes')}>Voir les alertes</button>
     </div>}
-    {p.closure && <div className="af-total af-flex"><span>Montants figés le {fr(p.day)}</span><button className="af-link" onClick={() => go('Dettes')}>Voir les soldes actuels</button></div>}
-    <table className="af-table" aria-label="Point des livreurs, montants en FCFA">
-      <thead><tr>{['Livreur', 'Remis', 'Livrés', 'Retours', 'À remettre', 'Reçu', 'Reste', ''].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+    {p.closure && <div className="af-total af-flex">
+      <div>Tableau figé à la clôture du {fr(p.day)}
+        {supplements.length > 0 && <strong className="block af-amber">Compléments depuis la clôture + {money(total(supplements, d => d.supplement))}</strong>}
+        {debts.length > 0 && <small className="block">Reste dû actuel pour ces tournées · {money(total(debts, d => d.left))}</small>}
+      </div>
+      <button className="af-link" onClick={() => go('Dettes')}>Voir les soldes actuels</button>
+    </div>}
+    {missing.map(d => <div key={d.driverId} className="af-drawer">
+      <h3>{d.driverName} · Hors bilan clôturé</h3>
+      <Supplement debt={d} />
+      <Records entries={d.entries} />
+      {d.left > 0 && <button className="af-link" onClick={() => go('Dettes', { debt: debtKey(d) })}>Régler {money(d.left)}</button>}
+    </div>)}
+    {p.drivers.length > 0 && <table className="af-table" aria-label="Point des livreurs, montants en FCFA">
+      <thead><tr>{['Livreur', 'Remis', 'Livrés', 'Restants', 'À remettre', 'Reçu', 'Reste dû', ''].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
       {p.drivers.map(d => {
+        const tour = tourCounts(d)
+        const supplement = supplements.find(item => item.driverId === d.id)
         const expanded = page.driver === d.id
         const action = expanded ? 'Fermer' : !p.closure && d.left > 0 ? 'Saisir' : 'Détail'
         return <tbody key={d.id}>
           <tr className={'af-record' + (expanded ? ' af-active' : '')}>
-            <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">{d.name}</div></div></td>
-            <td data-col="Remis">{d.given}{!!d.unmatched && <small className="block af-amber">{d.unmatched} à vérifier</small>}</td>
-            <td data-col="Livrés">{d.deliveries.length}</td>
-            <td data-col="Retours">{d.returned}</td>
+            <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">{d.name}
+              <small>{d.deliveries.length} livraison{d.deliveries.length > 1 ? 's locales' : ' locale'}</small>
+              {supplement && <small className="af-amber">Après clôture + {money(supplement.supplement)}</small>}
+            </div></div></td>
+            <td data-col="Remis">{tour.given}{!!d.unmatched && <small className="block af-amber">{d.unmatched} à vérifier</small>}</td>
+            <td data-col="Livrés">{tour.delivered}</td>
+            <td data-col="Restants">{tour.remaining}</td>
             <td data-col="À remettre"><b>{fmt(d.due)}</b></td>
             <td data-col="Reçu">{fmt(d.paid)}</td>
-            <td data-col="Reste">{d.left > 0 ? <span className="af-pill">{money(d.left)}</span>
+            <td data-col="Reste dû">{d.left > 0 ? <span className="af-pill">{money(d.left)}</span>
               : d.left < 0 ? <span className="af-pill af-blue">Surplus {money(-d.left)}</span>
               : <span className="af-pill af-done">{d.due ? 'Soldé' : 'Aucun dû'}</span>}</td>
             <td><button className="af-action" aria-expanded={expanded} aria-label={action + ' · ' + d.name}
@@ -245,9 +351,9 @@ function Drivers(actions: Actions) {
           {expanded && <tr className="af-expand"><td colSpan={8} className="af-detail"><DriverPane actions={actions} driver={d} /></td></tr>}
         </tbody>
       })}
-    </table>
+    </table>}
     <div className="af-total af-flex">
-      <span>{total(p.drivers, d => d.returned)} retours au stock · {total(p.drivers, d => d.open)} colis à vérifier sur les remises du jour</span>
+      <span>{total(p.drivers, d => d.returned)} retours physiques confirmés au stock</span>
       <b>Net de caisse &nbsp; {money(p.net)}</b>
     </div>
   </>
@@ -264,13 +370,14 @@ function Cash({ point: p, save }: Actions) {
     receivers.set(name, (receivers.get(name) || 0) + e.value)
   }
   return <>
+    <div className="af-total">La caisse du {fr(p.day)} regroupe les fonds reçus ce jour, y compris les règlements de tournées antérieures.</div>
     <div className="af-grid">
       <section>
         <h3>Entrées du {fr(p.day)}</h3>
         {Array.from(receivers, ([name, value]) => <Line key={name} label={name}>{money(value)}</Line>)}
         <Line label="Entrées totales" tone="af-green">{money(p.totalIn)}</Line>
         {incoming.length > 0 && <details className="af-foot"><summary>Détail des entrées ({incoming.length})</summary><Records entries={incoming} /></details>}
-        {late.length > 0 && <details className="af-foot"><summary>Dont versements tardifs ({late.length})</summary><Records entries={late} /></details>}
+        {late.length > 0 && <details className="af-foot"><summary>Dont tournées antérieures ({late.length})</summary><Records entries={late} /></details>}
       </section>
       <section>
         <h3>Sorties du jour</h3>
@@ -298,7 +405,7 @@ function Debts({ point: p, page, save, go }: Actions) {
   const viewDay = (d: Debt) => <button className="af-link" onClick={() => go('Livreurs', { day: d.day, driver: d.driverId, from: 'Dettes' })}>Voir le point</button>
   return <section className="af-summary">
     <div className="af-flex af-titleline">
-      <div><h2>Suivi des dettes</h2><p>Journées clôturées · toutes dates au {fr(p.today)}</p></div>
+      <div><h2>Suivi des dettes</h2><p>Soldes des tournées clôturées au {fr(p.today)}, compléments de livraison inclus.</p></div>
       {page.from === 'Alertes' && <button onClick={() => go('Alertes')}>Retour aux alertes</button>}
     </div>
     {!pending.length && <div className="af-note af-ok">Aucune dette en attente.</div>}
@@ -311,8 +418,8 @@ function Debts({ point: p, page, save, go }: Actions) {
         const key = debtKey(d)
         const expanded = page.debt === key
         return <Fragment key={key}>
-          <Box title={<>{fr(d.day)} &nbsp; <span className={'af-pill ' + (d.age >= 3 ? '' : 'af-blue')}>{d.age ? d.age + (d.age === 1 ? ' jour' : ' jours') : 'Aujourd’hui'}</span></>}
-            subtitle={'À la clôture ' + money(d.initial) + ' · Réglé depuis ' + money(d.initial - d.left)}>
+          <Box title={<>Tournée du {fr(d.day)} &nbsp; <span className={'af-pill ' + (d.age >= 3 ? '' : 'af-blue')}>{d.age ? d.age + (d.age === 1 ? ' jour' : ' jours') : 'Aujourd’hui'}</span></>}
+            subtitle={'À la clôture ' + money(d.initial) + (d.supplement ? ' · Complément + ' + money(d.supplement) : '') + ' · Réglé depuis ' + money(debtAmount(d) - d.left)}>
             <b>{money(d.left)}</b>
             <button aria-expanded={expanded} aria-label={(expanded ? 'Fermer' : 'Régler') + ' · ' + d.driverName + ' · ' + fr(d.day)}
               className={expanded ? '' : 'af-primary'} onClick={() => go('Dettes', { debt: expanded ? undefined : key, from: page.from })}>
@@ -320,7 +427,8 @@ function Debts({ point: p, page, save, go }: Actions) {
             </button>
           </Box>
           {expanded && <div className="af-paybox">
-            <div className="af-flex af-titleline"><div><h3>Règlement de {d.driverName}</h3><p>Livraisons du {fr(d.day)}</p></div>{viewDay(d)}</div>
+            <div className="af-flex af-titleline"><div><h3>Règlement de {d.driverName}</h3><p>Tournée du {fr(d.day)}</p></div>{viewDay(d)}</div>
+            <Supplement debt={d} />
             <Records entries={d.entries} />
             <EntryForm key={d.revision} point={p} save={save} debt={d} done={() => go('Dettes')} />
           </div>}
@@ -329,9 +437,9 @@ function Debts({ point: p, page, save, go }: Actions) {
     </section>)}
     {settled.length > 0 && <details className="af-archive">
       <summary>Dettes soldées ({settled.length})</summary>
-      {settled.map(d => <Box title={d.driverName + ' · ' + fr(d.day)} key={debtKey(d)}
-        subtitle={d.entries.length ? 'Réglée le ' + fr(d.entries[d.entries.length - 1].booked) : 'Réglée'}>
-        <span className="af-pill af-done">{money(d.initial)} · soldé</span>{viewDay(d)}
+      {settled.map(d => <Box title={d.driverName + ' · Tournée du ' + fr(d.day)} key={debtKey(d)}
+        subtitle={(d.entries.length ? 'Réglée le ' + fr(d.entries[d.entries.length - 1].booked) : 'Réglée') + (d.supplement ? ' · Dont complément ' + money(d.supplement) : '')}>
+        <span className="af-pill af-done">{money(debtAmount(d))} · soldé</span>{viewDay(d)}
       </Box>)}
     </details>}
   </section>
@@ -345,12 +453,16 @@ function alertsFor(p: Point) {
       driver: d, title: d.paid ? 'Versement partiel' : 'Aucun versement', detail: 'Sur ' + money(d.due) + ' à remettre', value: d.left, button: 'Saisir',
     })
     if (d.left < 0) alerts.push({ driver: d, title: 'Surplus à vérifier', detail: 'Le surplus reste distinct des autres soldes.', value: -d.left })
-    if (d.open > 0) alerts.push({ driver: d, title: d.open + ' colis à vérifier', detail: p.closure ? 'Retour non confirmé à la clôture' : 'Sans livraison ni retour confirmé', button: 'Voir les colis' })
-    if (d.warnings.length) alerts.push({
-      driver: d, title: 'Contrôle des tournées',
-      detail: d.warnings.length === 1 ? d.warnings[0] : d.warnings.length + ' points à vérifier' +
-        (d.unmatched ? ' · ' + d.unmatched + ' colis hors total des remises locales' : ''),
-    })
+    const remaining = tourCounts(d).remaining
+    if (remaining > 0 || d.warnings.length) {
+      const detail = d.warnings.length === 1 ? d.warnings[0] : d.warnings.length > 1
+        ? d.warnings.length + ' points à vérifier' + (d.unmatched ? ' · ' + d.unmatched + ' colis hors total des tournées' : '')
+        : 'Tournées du ' + fr(p.day) + (p.closure ? ' · À la clôture' : ' · Tous types de livraison')
+      alerts.push({
+        driver: d, detail, button: 'Voir les colis',
+        title: remaining ? remaining + ' colis restant' + (remaining > 1 ? 's' : '') : 'Contrôle des tournées',
+      })
+    }
   }
   return alerts
 }
@@ -362,8 +474,8 @@ function Alerts({ point: p, go }: Actions) {
     {!alerts.length && !pending.length && <div className="af-note af-ok">Aucune alerte à traiter.</div>}
     {pending.length > 0 && <>
       <div className="af-titleline"><h2>Dettes ouvertes</h2><p>Toutes les journées clôturées · au {fr(p.today)}</p></div>
-      {pending.map(d => <Box key={debtKey(d)} name={d.driverName} title={d.driverName + (d.age >= 3 ? ' · Dette à relancer' : ' · Dette ouverte')}
-        subtitle={'Point du ' + fr(d.day) + ' · ' + (d.age ? d.age + ' j écoulés' : 'aujourd’hui')}>
+      {pending.map(d => <Box key={debtKey(d)} name={d.driverName} title={d.driverName + (d.supplement ? ' · Livraison après clôture' : d.age >= 3 ? ' · Dette à relancer' : ' · Dette ouverte')}
+        subtitle={'Tournée du ' + fr(d.day) + ' · ' + (d.supplement ? 'Complément net + ' + money(d.supplement) : d.age ? d.age + ' j écoulés' : 'aujourd’hui')}>
         <b className="af-amber">{money(d.left)}</b>
         <button className="af-link" onClick={() => go('Dettes', { debt: debtKey(d), from: 'Alertes' })}>Régler</button>
       </Box>)}
@@ -382,7 +494,7 @@ function Closing({ point: p, go, save }: Actions) {
   const [verified, setVerified] = useState('')
   const [note, setNote] = useState('')
   const [confirming, setConfirming] = useState(false)
-  const open = total(p.drivers, d => d.open)
+  const open = total(p.drivers, d => tourCounts(d).remaining)
   const warnings = [...p.warnings, ...p.drivers.flatMap(d => d.warnings.map(w => d.name + ' · ' + w))]
   const needNote = !!(p.left || p.excess || open || warnings.length)
   const equal = verified !== '' && Number(verified) === p.net
@@ -398,14 +510,14 @@ function Closing({ point: p, go, save }: Actions) {
     </div>
     {closed && <div className="af-note af-ok">Clôturée par {closed.actor} · {stamp(closed.createdAt)}{closed.note && <><br />{closed.note}</>}</div>}
     <div className="af-grid">
-      <section><h3>Contrôle des versements</h3>
+      <section><h3>Versements des tournées du {fr(p.day)}</h3>
         <Line label="À remettre">{money(p.due)}</Line>
         <Line label="Reçu sur ces livraisons">{money(p.paid)}</Line>
         <Line label="Dettes à la clôture" tone="af-amber">{money(p.left)}</Line>
         {p.excess > 0 && <Line label="Surplus séparé">{money(p.excess)}</Line>}
-        <Line label="Colis à vérifier">{open}</Line>
+        <Line label="Colis restants en tournée">{open}</Line>
       </section>
-      <section><h3>Contrôle de caisse</h3>
+      <section><h3>Caisse du {fr(p.day)}</h3>
         <Line label="Entrées réelles">{money(p.totalIn)}</Line>
         <Line label="Sorties, dont M. Nandé">− {money(p.totalOut)}</Line>
         <Line label="Net du jour" tone={p.net < 0 ? 'af-red' : 'af-green'}>{money(p.net)}</Line>
@@ -425,7 +537,7 @@ function Closing({ point: p, go, save }: Actions) {
       : confirming && valid ? <>
         <div className="af-note af-watch">
           <strong>Confirmer la clôture du {fr(p.day)} pour un net de {money(p.net)} ?</strong><br />
-          La caisse sera verrouillée. Les règlements ultérieurs seront inscrits le jour de leur réception.
+          La caisse sera verrouillée. Les livraisons effectuées après clôture s’ajouteront au suivi des dettes de cette tournée. Les règlements entreront en caisse le jour de leur réception.
           {p.day === p.today && <><br />Avant de confirmer, vérifiez que toutes les livraisons et les opérations d’aujourd’hui sont terminées.</>}
           {note && <><br />Note · {note}</>}
         </div>
@@ -467,9 +579,10 @@ function History({ point: p, go }: Pick<Actions, 'point' | 'go'>) {
     </div>
     {!p.drivers.length && <div className="af-empty">Aucune tournée locale pour le {fr(p.day)}.</div>}
     {p.drivers.map(d => <details key={d.id}>
-      <summary>{d.name} · {d.given} remis · {d.deliveries.length} livrés · {d.returned} retours</summary>
-      {d.deliveries.map(o => <Line key={o.id} label={o.ref + ' · ' + o.product}>{money(o.amount)}</Line>)}
-      <Line label="Valeur des livraisons">{money(d.gross)}</Line>
+      <summary>{d.name} · {d.given} remis · {tourCounts(d).delivered} livrés · {d.open} restants</summary>
+      <Line label="Retours physiques confirmés">{d.returned}</Line>
+      <DeliveryLines deliveries={d.deliveries} />
+      <Line label="Valeur des livraisons locales de la tournée">{money(d.gross)}</Line>
     </details>)}
   </section>
 }
@@ -556,7 +669,7 @@ export default function DailyPoint() {
         <div><h1>Point journalier</h1>
           <div className="af-muted" id="af-description">
             {point && !error && <>
-              {point.drivers.length} livreur{point.drivers.length > 1 && 's'} · {total(point.drivers, d => d.given)} colis remis · {total(point.drivers, d => d.deliveries.length)} livrés
+              {historical ? 'Historique des livraisons' : <DriverCount point={point} />}
               <span className={'af-pill ' + (point.closure ? 'af-done' : 'af-blue')}>{historical ? 'Lecture seule' : point.closure ? 'Clôturée' : 'Ouverte'}</span>
             </>}
           </div>
@@ -590,7 +703,7 @@ export default function DailyPoint() {
         <div id="af-info" role="status">{saving ? 'Enregistrement…' : tab === 'Caisse' ? 'Mouvements classés par date de réception ou de sortie.'
           : tab === 'Alertes' ? 'Alertes internes uniquement · Aucun message envoyé.'
           : tab === 'Dettes' ? 'Solde actualisé après chaque règlement · FCFA'
-          : tab === 'Livreurs' ? 'Les livraisons du jour incluent celles des tournées précédentes. Les remises et retours concernent les colis confiés ce jour-là. · FCFA · Abidjan'
+          : tab === 'Livreurs' ? 'Montants dus par date de tournée · Caisse par date de réception · FCFA · Abidjan'
           : 'Montants en FCFA · Heure d’Abidjan'}
           {point.trackingFrom && !saving && <div>Suivi depuis le {fr(point.trackingFrom)} inclus.</div>}
         </div>

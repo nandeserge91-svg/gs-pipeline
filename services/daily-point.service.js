@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { loadDailyDrivers } from './daily-deliveries.service.js';
+import { loadDailyDrivers, deliveryLine } from './daily-deliveries.service.js';
 import { startOfAppDay } from '../utils/appDayBounds.js';
 
 const driverKinds = ['RECEIPT', 'DIRECT', 'DEDUCTION'];
@@ -50,7 +50,7 @@ function checkRevision(input, current) {
 export function calculatePoint(day, sources, entries) {
   const drivers = new Map(sources.map(row => [row.id, { ...row, warnings: [...row.warnings], entries: [] }]));
   for (const e of entries) {
-    if (e.day !== day || e.booked !== day || e.driverId == null) continue;
+    if (e.day !== day || e.driverId == null) continue;
     // Une réaffectation dans le pipeline ne doit pas faire disparaître un versement déjà saisi.
     if (!drivers.has(e.driverId)) {
       drivers.set(e.driverId, {
@@ -86,7 +86,7 @@ export function calculatePoint(day, sources, entries) {
   return { ...point, revision: revision(point) };
 }
 
-function publicEntry({ requestId, actorId, ...e }) {
+function publicEntry({ requestId, actorId, beforeClose, ...e }) {
   return { ...e, createdAt: e.createdAt.toISOString() };
 }
 
@@ -104,36 +104,79 @@ async function openPoint(tx, day) {
       });
     }
   }
-  const entries = await tx.dailyEntry.findMany({ where: { booked: day }, orderBy: { id: 'asc' } });
+  // Les versements affectés à la tournée et ceux reçus en caisse le jour
+  // sélectionné peuvent différer. Une même écriture ne ressort qu'une fois.
+  const entries = await tx.dailyEntry.findMany({
+    where: { OR: [{ booked: day }, { day }] }, orderBy: { id: 'asc' },
+  });
   return calculatePoint(day, drivers, entries.map(publicEntry));
 }
 
-function debtDetail(debt, entries, today) {
-  const initial = Number(debt.initial);
-  const left = initial - sum(entries, e => e.value);
-  return {
-    ...debt, initial, left, entries,
-    age: Math.floor((Date.parse(today) - Date.parse(debt.day)) / 86400000),
-    revision: revision([debt.day, debt.driverId, initial, entries.map(e => e.id)]),
-  };
-}
-
+// Les livraisons confirmées après clôture restent dues sur la tournée initiale.
+// Elles sont calculées en lecture seule et figées au premier règlement associé.
+// La clé primaire de closed_deliveries empêche une double imputation.
 async function listDebts(tx, today) {
-  const rows = await tx.dailyDebt.findMany({
-    where: { day: { gte: trackingFrom } }, orderBy: [{ day: 'asc' }, { driverId: 'asc' }],
-  });
-  if (!rows.length) return [];
+  const groups = new Map();
+  const key = (day, driverId) => day + '/' + driverId;
+  function group(day, driverId, driverName) {
+    const k = key(day, driverId);
+    if (!groups.has(k)) groups.set(k, {
+      day, driverId, driverName, initial: 0, entries: [], lateDeliveries: [],
+    });
+    return groups.get(k);
+  }
+  const rows = await tx.dailyDebt.findMany({ where: { day: { gte: trackingFrom } } });
+  for (const r of rows) group(r.day, r.driverId, r.driverName).initial = Number(r.initial);
+
+  // Une seule lecture pour toutes les tournées clôturées. Les dates Prisma
+  // sont stockées en UTC, identique au jour calendaire d'Abidjan.
+  const pending = await tx.$queryRaw`
+    SELECT c."day", l."date" AS "tourDate", l."delivererId" AS "driverId",
+           u."prenom", u."nom", o."id", o."orderReference", o."produitNom",
+           o."montant", o."montantPaye", o."montantRestant", o."deliveredAt"
+      FROM "daily_closures" c
+      JOIN "delivery_lists" l ON l."date" >= c."day"::date
+                               AND l."date" < c."day"::date + INTERVAL '1 day'
+      JOIN "orders" o ON o."deliveryListId" = l."id" AND o."delivererId" = l."delivererId"
+      JOIN "users" u ON u."id" = l."delivererId"
+      LEFT JOIN "closed_deliveries" cd ON cd."orderId" = o."id"
+     WHERE c."day" >= ${trackingFrom} AND cd."orderId" IS NULL
+       AND o."deliveryType" = 'LOCAL' AND o."status" = 'LIVREE' AND u."role" = 'LIVREUR'
+  `;
+  for (const o of pending) {
+    const line = deliveryLine({ ...o, deliveryList: { date: o.tourDate } }, []);
+    if (line.amount <= line.prepaid) continue;
+    const g = group(o.day, o.driverId, (o.prenom + ' ' + o.nom).trim());
+    g.lateDeliveries.push({ ...line, tourDay: o.day });
+  }
+  const recorded = await tx.$queryRaw`
+    SELECT "day", "supplement" FROM "closed_deliveries"
+    WHERE "day" >= ${trackingFrom} AND "supplement" IS NOT NULL
+  `;
+  for (const { day, supplement: s } of recorded) {
+    group(day, s.driverId, s.driverName).lateDeliveries.push(s.line);
+  }
+  if (!groups.size) return [];
+
   const payments = await tx.dailyEntry.findMany({
-    where: { day: { gte: trackingFrom }, kind: 'RECEIPT', booked: { gt: tx.dailyEntry.fields.day } },
+    where: {
+      day: { gte: trackingFrom }, kind: 'RECEIPT',
+      booked: { gt: tx.dailyEntry.fields.day }, beforeClose: false,
+    },
     orderBy: [{ booked: 'asc' }, { id: 'asc' }],
   });
-  const byOrigin = new Map();
-  for (const p of payments) {
-    const key = p.day + '/' + p.driverId;
-    if (!byOrigin.has(key)) byOrigin.set(key, []);
-    byOrigin.get(key).push(publicEntry(p));
-  }
-  return rows.map(d => debtDetail(d, byOrigin.get(d.day + '/' + d.driverId) || [], today));
+  for (const p of payments) groups.get(key(p.day, p.driverId))?.entries.push(publicEntry(p));
+  return [...groups.values()].map(g => {
+    g.lateDeliveries.sort((a, b) => a.id - b.id);
+    const supplement = sum(g.lateDeliveries, o => o.amount - o.prepaid);
+    const left = g.initial + supplement - sum(g.entries, e => e.value);
+    const age = Math.floor((Date.parse(today) - Date.parse(g.day)) / 86400000);
+    return {
+      ...g, supplement, left, age,
+      revision: revision([g.day, g.driverId, g.initial, g.entries.map(e => e.id),
+        g.lateDeliveries.map(o => [o.id, o.amount, o.prepaid])]),
+    };
+  }).sort((a, b) => a.day.localeCompare(b.day) || a.driverId - b.driverId);
 }
 
 export async function readDailyPoint(tx, day, today) {
@@ -155,12 +198,15 @@ export async function readDailyPoint(tx, day, today) {
     select: { day: true, verified: true }, orderBy: { day: 'desc' },
   });
   const warnings = [...point.warnings];
+  const debts = archives.length ? await listDebts(tx, today) : [];
   if (closed) {
     // Un changement opérationnel après la clôture est signalé sans réécrire le bilan.
     const current = await loadDailyDrivers(tx, day);
-    const amounts = rows => rows.flatMap(d =>
-      d.deliveries.map(o => [o.id, d.id, o.amount, o.prepaid]));
-    if (JSON.stringify(amounts(current)) !== JSON.stringify(amounts(point.drivers))) {
+    const amounts = rows => rows.flatMap(d => d.deliveries.map(o =>
+      [o.id, d.id, o.amount, o.prepaid])).sort((a, b) => a[0] - b[0]);
+    const expected = [...point.drivers, ...debts.filter(d => d.day === day)
+      .map(d => ({ id: d.driverId, deliveries: d.lateDeliveries }))];
+    if (JSON.stringify(amounts(current)) !== JSON.stringify(amounts(expected))) {
       warnings.push('Les livraisons ont changé depuis la clôture. Rapprochez les commandes du bilan figé.');
     }
   }
@@ -170,7 +216,7 @@ export async function readDailyPoint(tx, day, today) {
       note: closed.note, actor: closed.actor, createdAt: closed.createdAt, verified: Number(closed.verified),
     } : null,
     archives: archives.map(c => ({ day: c.day, net: Number(c.verified) })),
-    debts: await listDebts(tx, today),
+    debts,
   };
 }
 
@@ -185,7 +231,7 @@ function validatedEntry(input, today) {
   requireValid(driverKinds.includes(kind)
     ? Number.isSafeInteger(driverId) && driverId > 0 && driverId <= 2147483647
     : driverId == null, 'Livreur invalide pour cette opération.');
-  requireValid(booked === day || (kind === 'RECEIPT' && booked > day), 'Date de réception incorrecte.');
+  requireValid(booked === day || (['RECEIPT', 'DIRECT'].includes(kind) && booked > day), 'Date de réception incorrecte.');
   requireValid(Number.isSafeInteger(value) && value >= 1 && value <= 999999999,
     'Saisissez un montant entier positif en FCFA.');
   const isPayment = kind === 'RECEIPT' || kind === 'DIRECT';
@@ -198,16 +244,20 @@ function validatedEntry(input, today) {
 
 async function checkRepayment(tx, entry, input, today) {
   const { day, driverId } = entry;
-  const debt = await tx.dailyDebt.findUnique({ where: { day_driverId: { day, driverId } } });
-  requireValid(debt, 'Aucune dette clôturée pour ce livreur à cette date.', 409);
-  const history = await tx.dailyEntry.findMany({
-    where: { day, driverId, kind: 'RECEIPT', booked: { gt: day } },
-    orderBy: [{ booked: 'asc' }, { id: 'asc' }],
-  });
-  const current = debtDetail(debt, history.map(publicEntry), today);
+  requireValid(entry.kind === 'RECEIPT', 'Cette tournée est clôturée. Enregistrez un règlement de dette.', 409);
+  const current = (await listDebts(tx, today)).find(d => d.day === day && d.driverId === driverId);
+  requireValid(current, 'Aucune dette clôturée pour ce livreur à cette date.', 409);
   checkRevision(input, current.revision);
   requireValid(entry.value <= current.left, 'Le règlement dépasse la dette restante.');
-  return debt.driverName;
+  if (current.lateDeliveries.length) {
+    await tx.closedDelivery.createMany({
+      data: current.lateDeliveries.map(line => ({
+        day, orderId: line.id, supplement: { driverId, driverName: current.driverName, line },
+      })),
+      skipDuplicates: true,
+    });
+  }
+  return current.driverName;
 }
 
 export async function addDailyEntry(tx, input, user, today) {
@@ -221,7 +271,10 @@ export async function addDailyEntry(tx, input, user, today) {
   const closed = await tx.dailyClosure.findUnique({ where: { day: entry.booked }, select: { day: true } });
   requireValid(!closed, 'La caisse de cette journée est clôturée.', 409);
   let driverName = '';
-  if (entry.booked !== entry.day) {
+  const originClosed = entry.booked !== entry.day && await tx.dailyClosure.findUnique({
+    where: { day: entry.day }, select: { day: true },
+  });
+  if (originClosed) {
     driverName = await checkRepayment(tx, entry, input, today);
   } else {
     const point = await openPoint(tx, entry.day);
@@ -234,7 +287,9 @@ export async function addDailyEntry(tx, input, user, today) {
       driverName = driver.name;
     }
   }
-  return tx.dailyEntry.create({ data: { ...entry, driverName, ...actorInfo(user) }, select: { id: true } });
+  return tx.dailyEntry.create({
+    data: { ...entry, driverName, beforeClose: !originClosed, ...actorInfo(user) }, select: { id: true },
+  });
 }
 
 export async function closeDailyPoint(tx, input, user, today) {
