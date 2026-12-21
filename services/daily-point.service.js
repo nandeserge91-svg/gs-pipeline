@@ -99,6 +99,13 @@ function publicEntry({ requestId, actorId, beforeClose, ...e }) {
   return { ...e, createdAt: e.createdAt.toISOString() };
 }
 
+function callerDue(payments, balance) {
+  const { carryIn, carryDays } = balance ?? { carryIn: 0, carryDays: [] };
+  const due = carryIn + (payments?.total ?? 0);
+  requireValid(Number.isSafeInteger(due), 'Vérifiez les montants de cet appelant.');
+  return { carryIn, carryDays, due };
+}
+
 async function loadDailyCallers(tx, day, includePayments) {
   const { payments, balances } = includePayments
     ? await loadCallerBalances(tx, day) : { payments: new Map(), balances: new Map() };
@@ -123,10 +130,8 @@ async function loadDailyCallers(tx, day, includePayments) {
   }
   if (includePayments && day >= carryFrom) {
     for (const row of rows.values()) {
-      const { carryIn, carryDays } = balances.get(row.id) ?? { carryIn: 0, carryDays: [] };
-      const due = carryIn + row.payments.total;
-      requireValid(Number.isSafeInteger(due), 'Vérifiez les montants de cet appelant.');
-      Object.assign(row, { carryIn, carryDays, due, remaining: Math.max(0, due - row.amount) });
+      const amounts = callerDue(row.payments, balances.get(row.id));
+      Object.assign(row, amounts, { remaining: Math.max(0, amounts.due - row.amount) });
     }
   }
   return [...rows.values()];
@@ -303,12 +308,15 @@ export async function saveCallerTotal(tx, input, user, today) {
     where: { day, callerId }, orderBy: { id: 'desc' }, select: { id: true },
   });
   requireValid(previousId === (latest?.id ?? null), 'Le total de cet appelant a changé. Vérifiez la dernière saisie.', 409);
-  // Une autre personne a pu corriger une date précédente pendant la saisie.
-  if (input.expectedCarryIn !== undefined && day > carryFrom) {
-    const { balances } = await loadCallerBalances(tx, day);
-    requireValid(input.expectedCarryIn === (balances.get(callerId)?.carryIn ?? 0),
-      'Le report de cet appelant a changé. Vérifiez le nouveau montant dû avant de confirmer.', 409);
-  }
+  // Une correction remplace le reçu entier. Comparer au dû avant ce reçu,
+  // recalculé côté serveur même si le client n'envoie aucun montant attendu.
+  const { payments, balances } = await loadCallerBalances(tx, day);
+  const { due, carryIn } = callerDue(payments.get(callerId), balances.get(callerId));
+  requireValid(input.expectedCarryIn === undefined || input.expectedCarryIn === carryIn,
+    'Le report de cet appelant a changé. Vérifiez le nouveau montant dû avant de confirmer.', 409);
+  requireValid(input.expectedDue === undefined || input.expectedDue === due,
+    'Le montant dû par cet appelant a changé. Vérifiez le nouveau total avant de confirmer.', 409);
+  requireValid(amount >= due, `Le versement de cet appelant doit être d’au moins ${due.toLocaleString('fr-FR')} FCFA.`);
   return tx.dailyCallerTotal.create({
     data: { ...data, callerName: fullName(caller), ...actorInfo(user) }, select: { id: true },
   });

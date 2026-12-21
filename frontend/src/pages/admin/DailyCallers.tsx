@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { ChevronDown, History } from 'lucide-react'
 import { dailyPointApi, type DailyCaller } from './dailyPointApi'
 import './DailyCallers.css'
@@ -80,9 +80,11 @@ function parseAmount(value: string) {
 function CallerForm({ day, caller, save, close }: Pick<Props, 'day' | 'save'> & { caller: DailyCaller; close: () => void }) {
   const previousId = caller.history[0]?.id ?? null
   const replacing = previousId !== null
+  const hintId = useId()
   const [input, setInput] = useState('')
   const amount = parseAmount(input)
-  const invalid = Number.isNaN(amount)
+  const minimum = caller.due ?? caller.payments?.total ?? 0
+  const invalid = Number.isNaN(amount) || (amount !== null && amount < minimum)
   const dayLabel = date.format(new Date(day))
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -90,7 +92,7 @@ function CallerForm({ day, caller, save, close }: Pick<Props, 'day' | 'save'> & 
     if (amount === null || invalid) return
     const message = `${caller.name} · Versement du ${dayLabel} ${replacing ? 'remplacé' : 'enregistré'} · ${money(amount)}`
     const saved = await save(() => dailyPointApi.setCaller({
-      day, callerId: caller.id, previousId, amount, expectedCarryIn: caller.carryIn,
+      day, callerId: caller.id, previousId, amount, expectedCarryIn: caller.carryIn, expectedDue: minimum,
     }), message)
     if (saved) close()
   }
@@ -100,21 +102,20 @@ function CallerForm({ day, caller, save, close }: Pick<Props, 'day' | 'save'> & 
     <div className="af-form af-caller-save">
       <label>Reçu en caisse (FCFA)
         <input inputMode="numeric" autoComplete="off" placeholder="Saisir le montant" value={input} required
-          aria-invalid={invalid} onChange={e => setInput(e.target.value)} />
+          aria-invalid={invalid} aria-describedby={hintId} onChange={e => setInput(e.target.value)} />
       </label>
-      <output aria-live="polite">
-        {invalid ? <span className="af-error">Saisissez un nombre entier de 0 à 999 999 999 FCFA.</span>
-          : amount === null ? (replacing ? `Montant à remplacer · ${money(caller.amount)}` : 'Indiquez 0 si rien n’a été reçu.')
+      <output id={hintId} aria-live="polite">
+        {Number.isNaN(amount) ? <span className="af-error">Saisissez un montant entier jusqu’à 999 999 999 FCFA.</span>
+          : amount === null ? (replacing ? `Montant à remplacer · ${money(caller.amount)}` : 'Saisissez le montant reçu, égal ou supérieur au dû.')
+          : amount < minimum ? <span className="af-error">Montant insuffisant. Il manque {money(minimum - amount)}.</span>
           : replacing ? <>Le reçu du {dayLabel} passera de {money(caller.amount)} à <strong>{money(amount)}</strong>.</>
           : <>Versement du {dayLabel} · <strong>{money(amount)}</strong></>}
-        {caller.due != null ? <span className="af-caller-preview">
-          <span>Dû cumulé <strong>{money(caller.due)}</strong></span>
-          {amount !== null && !invalid && (amount > caller.due
-            ? <span className="af-pill af-blue">Surplus +{money(amount - caller.due)}</span>
-            : <span className={amount === caller.due ? 'af-pill af-done' : 'af-pill'}>Reste {money(caller.due - amount)}</span>)}
-        </span> : caller.payments && amount !== null && !invalid && <span className="af-caller-preview">
-          Écart <Difference value={amount - caller.payments.total} />
-        </span>}
+        <span className="af-caller-preview">
+          <span>Minimum à saisir <strong>{money(minimum)}</strong></span>
+          {amount !== null && !invalid && (amount > minimum
+            ? <span className="af-pill af-blue">Surplus +{money(amount - minimum)}</span>
+            : <span className="af-pill af-done">Montant exact</span>)}
+        </span>
       </output>
       <div className="af-actions">
         <button type="button" onClick={close}>Annuler</button>
@@ -153,7 +154,7 @@ export default function DailyCallers({ day, callers, canWrite, save }: Props) {
   return <>
     <p className="af-caller-help">
       <span>Un colis par commande. Pour Express, seul l’acompte est compté.</span>
-      <span>{cumulative ? 'Chaque versement règle les jours les plus anciens en premier.' : 'Écart = reçu en caisse − total du jour'}</span>
+      <span>{cumulative ? 'Le versement doit couvrir le dû cumulé, report inclus.' : 'Écart = reçu en caisse − total du jour'}</span>
     </p>
     <table className={`af-table af-callers${cumulative ? ' af-cumulative' : ''}`} aria-label="Encaissements par appelant en FCFA">
       <thead><tr>

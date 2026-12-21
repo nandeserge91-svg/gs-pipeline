@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
 const testUrl = process.env.DAILY_POINT_TEST_DATABASE_URL;
+const beforeCarry = '2026-12-19';
 const previousDay = '2026-12-20';
 const day = '2026-12-21';
 
@@ -68,7 +69,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   // Le verrou de test est libéré par $disconnect après le nettoyage.
   await db.$executeRaw`SELECT pg_advisory_lock(210612, 99)`;
   const { default: router } = await import('../routes/daily-point.routes.js');
-  const callerDays = { in: [previousDay, day] };
+  const callerDays = { in: [beforeCarry, previousDay, day] };
   assert.deepEqual(await Promise.all([
     db.dailyCallerTotal.count({ where: { day: callerDays } }),
     db.dailyClosure.count({ where: { day: callerDays } }),
@@ -76,7 +77,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
     db.deliveryList.count({ where: { date: {
       gte: new Date(day + 'T00:00:00Z'), lt: new Date('2026-12-22T00:00:00Z')
     } } })
-  ]), [0, 0, 0, 0], 'Les feuilles appelants des 20 et 21 et la caisse du 21 doivent être libres.');
+  ]), [0, 0, 0, 0], 'Les feuilles appelants du 19 au 21 et la caisse du 21 doivent être libres.');
 
   async function account(role, prenom, actif = true) {
     const { id } = await db.user.create({
@@ -93,6 +94,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const stock = await account('GESTIONNAIRE_STOCK', 'Stock');
   const first = await account('APPELANT', 'Premier');
   const second = await account('APPELANT', 'Deuxième');
+  const third = await account('APPELANT', 'Troisième');
   const former = await account('APPELANT', 'Ancien', false);
 
   const at = time => new Date(day + 'T' + time + 'Z');
@@ -179,7 +181,10 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const maximum = await record(admin, entry({ callerId: second.id, amount: 999999999 }));
   const zero = await record(other, entry({ callerId: second.id, amount: 0, previousId: maximum.id }));
   assert.equal((await point()).net, current.amount);
-  await record(admin, entry({ callerId: second.id, amount: 5000, previousId: zero.id }));
+  // Ces versements ont précédé les paiements clients. Leur historique reste
+  // consultable même si le dû a augmenté depuis.
+  const earlier = entry({ callerId: second.id, amount: 5000, previousId: zero.id });
+  const earlierReceipt = await record(admin, earlier);
 
   // Les paiements appartiennent à l'auteur de la saisie, même si callerId diffère.
   const manual = await point();
@@ -219,13 +224,24 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
 
   // Le 20 ouvre à zéro, sans impayé du 19. Le versement du 21 réduit le
   // restant de son auteur sans effacer le détail du report à l'ouverture.
-  const saturday = row(await sheet(manager, 200, '2026-12-19'), second);
+  const saturday = row(await sheet(manager, 200, beforeCarry), second);
   assert.equal(saturday.payments.total, 15000);
   assert.equal(saturday.carryIn, undefined);
   const previous = await sheet(manager, 200, previousDay);
   for (const user of [first, second]) balance(row(previous, user), 0, 15000, 15000);
   balance(row(overview, first), 15000, 15000, 15000 - current.amount);
   balance(row(overview, second), 15000, 30800, 25800);
+  assert.deepEqual(await record(admin, earlier), earlierReceipt);
+
+  // Le 19, la règle porte sur les paiements du jour même sans champ carryIn.
+  await parcel([paid(new Date('2026-12-19T12:00:00Z'), third)]);
+  const saturdayEntry = (amount, previousId = null) => entry({ day: beforeCarry, callerId: third.id, amount, previousId });
+  await record(manager, saturdayEntry(0), 400);
+  await record(admin, saturdayEntry(14999), 400);
+  const exact = await record(manager, saturdayEntry(15000));
+  await record(admin, saturdayEntry(14999, exact.id), 400);
+  await record(admin, saturdayEntry(16000, exact.id));
+  assert.equal(row(await sheet(manager, 200, beforeCarry), third).amount, 16000);
 
   // Un trop-perçu du 20 ne crée aucun crédit le 21. La dernière correction
   // remplace le versement et ne modifie que le report de cet appelant.
@@ -235,24 +251,59 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const excess = await settle(18000);
   balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 0);
   balance(row(await sheet(manager), second), 0, 15800, 10800);
-  const partial = await settle(7000, excess.id);
+  await record(manager, entry({ day: previousDay, callerId: second.id, amount: 7000, previousId: excess.id }), 400);
+  // Reconstituer une ancienne correction partielle, désormais refusée par l'API.
+  const partial = await db.dailyCallerTotal.create({ data: {
+    day: previousDay, callerId: second.id, callerName: 'Deuxième Fictif', amount: 7000,
+    actorId: other.id, actor: 'Relève Fictif', previousId: excess.id, requestId: randomUUID()
+  } });
   await record(other, entry({
-    callerId: second.id, previousId: row(overview, second).history[0].id, expectedCarryIn: 0
+    callerId: second.id, previousId: earlierReceipt.id, expectedCarryIn: 0, amount: 0
   }), 409);
+  await record(admin, entry({ callerId: second.id, previousId: zero.id, amount: 0 }), 409);
+  await record(manager, entry({ callerId: second.id, previousId: earlierReceipt.id, amount: 23799 }), 400);
+  await record(admin, entry({ previousId: current.history[0].id, amount: 14999 }), 400);
   balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 8000);
   const revised = await point();
   assert.deepEqual(revised.callers, (await sheet(manager)).callers);
   assert.deepEqual(row(revised, first), row(overview, first));
   balance(row(revised, second), 8000, 23800, 18800);
+  assert.deepEqual(row(revised, second).history, row(overview, second).history);
   assert.deepEqual([revised.callerTotal, revised.net, revised.cash], [manual.callerTotal, manual.net, manual.cash]);
+
+  // Nouveau versement et corrections avec 15 000 de report et 800 du jour.
+  await parcel([paid(new Date('2026-12-20T12:00:00Z'), third)]);
+  const opened = row(await sheet(admin), third);
+  balance(opened, 15000, 15000, 15000);
+  await parcel([event(at('14:00:00'), 'EXPRESS', 'EXPRESS - Acompte: 800 FCFA via Wave | Restant: 9200 FCFA | Agence: Test', third)],
+    { deliveryType: 'EXPRESS', status: 'EXPRESS', montant: 10000, montantPaye: 800, montantRestant: 9200 });
+  const refreshed = row(await sheet(manager), third);
+  balance(refreshed, 15000, 15800, 15800);
+  const cumulative = (amount, previousId = null) => entry({
+    callerId: third.id, expectedCarryIn: opened.carryIn, expectedDue: refreshed.due, amount, previousId
+  });
+  // Le nouveau paiement invalide le formulaire même si la somme proposée suffit.
+  await record(admin, { ...cumulative(15800), expectedDue: opened.due }, 409);
+  for (const user of [admin, manager]) {
+    await record(user, cumulative(0), 400);
+    await record(user, cumulative(15799), 400);
+  }
+  const full = await record(admin, cumulative(15800));
+  await record(admin, cumulative(0, full.id), 400);
+  await record(manager, cumulative(15799, full.id), 400);
+  const higher = await record(manager, cumulative(15801, full.id));
+  const settled = row(await sheet(other), third);
+  balance(settled, 15000, 15800, 0);
+  assert.deepEqual(settled.history.map(h => h.id), [higher.id, full.id]);
+  assert.equal(settled.amount, 15801);
 
   await setActive(first, false);
   const disabled = row(await sheet(manager), first);
   assert.equal(disabled.active, false);
   assert.deepEqual(disabled.history, current.history);
-  await record(manager, entry({ previousId: current.history[0].id }), 400);
+  await record(manager, entry({ previousId: current.history[0].id, amount: 15000 }), 400);
   const corrected = await point();
-  const total = current.amount + 5000;
+  const total = current.amount + 5000 + settled.amount;
   assert.deepEqual([corrected.callerTotal, corrected.totalIn, corrected.net], [total, total, total]);
 
   // Révoquer l'accès doit aussi empêcher le rejeu d'une requête déjà acceptée.
