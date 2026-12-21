@@ -379,14 +379,12 @@ function Drivers(actions: Actions) {
       {p.drivers.map(d => {
         const tour = tourCounts(d)
         const supplement = supplements.find(item => item.driverId === d.id)
-        const late = p.overdueDrivers?.find(item => item.day === p.day && item.driverId === d.id)
         const expanded = page.driver === d.id
         const action = expanded ? 'Fermer' : !p.closure && d.left > 0 ? 'Saisir' : 'Détail'
         return <tbody key={d.id}>
           <tr className={'af-record' + (expanded ? ' af-active' : '')}>
             <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">{d.name}
               <small>{d.deliveries.length} livraison{d.deliveries.length > 1 ? 's locales' : ' locale'}</small>
-              {late && <small className="af-late">{delayLabel(late.age)} · hors dimanche</small>}
               {supplement && <small className="af-amber">Après clôture + {money(supplement.supplement)}</small>}
             </div></div></td>
             <td data-col="Remis">{tour.given}</td>
