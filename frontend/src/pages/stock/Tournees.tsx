@@ -1,12 +1,17 @@
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Package, CheckCircle, Truck, Calendar, Search, Filter, User, Clock, AlertTriangle, AlertCircle, BellRing, X, Sparkles } from 'lucide-react';
+import {
+  Package, CheckCircle, Truck, Calendar, Search, Filter, User, Clock,
+  AlertTriangle, AlertCircle, BellRing, X, TrendingUp, LayoutGrid, List,
+  ArrowUpRight, ChevronDown, Plane, Zap, type LucideIcon,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '@/lib/api';
 import { invalidateTournees } from '@/lib/tourneeQueries';
 import { formatCurrency, formatDate, getStatusLabel, getStatusColor } from '@/utils/statusHelpers';
 import { useAuthStore } from '@/store/authStore';
 import DelivererNote from '@/components/ui/DelivererNote';
+import './Tournees.css';
 
 const RAISONS_RETOUR = {
   CLIENT_ABSENT: 'Client absent / Injoignable',
@@ -19,28 +24,10 @@ const RAISONS_RETOUR = {
 
 type CompactDeliveryType = 'LOCAL' | 'EXPEDITION' | 'EXPRESS';
 
-const compactDeliveryTypes: Array<{ value: CompactDeliveryType; label: string; icon: string }> = [
-  { value: 'LOCAL', label: 'Livraison', icon: '🏠' },
-  { value: 'EXPEDITION', label: 'Expédition', icon: '✈️' },
-  { value: 'EXPRESS', label: 'Express', icon: '⚡' },
-];
-
-const compactCardPalettes = [
-  {
-    card: 'border-sky-200/90 bg-gradient-to-br from-white via-sky-50/90 to-blue-100/70 shadow-sky-200/50 hover:border-sky-400',
-    icon: 'bg-gradient-to-br from-sky-500 to-blue-600 text-white shadow-lg shadow-sky-200',
-    accent: 'from-sky-500 via-blue-500 to-indigo-500',
-  },
-  {
-    card: 'border-violet-200/90 bg-gradient-to-br from-white via-violet-50/90 to-fuchsia-100/60 shadow-violet-200/50 hover:border-violet-400',
-    icon: 'bg-gradient-to-br from-violet-500 to-fuchsia-600 text-white shadow-lg shadow-violet-200',
-    accent: 'from-violet-500 via-fuchsia-500 to-pink-500',
-  },
-  {
-    card: 'border-emerald-200/90 bg-gradient-to-br from-white via-emerald-50/90 to-cyan-100/60 shadow-emerald-200/50 hover:border-emerald-400',
-    icon: 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-200',
-    accent: 'from-emerald-500 via-teal-500 to-cyan-500',
-  },
+const compactDeliveryTypes: Array<{ value: CompactDeliveryType; label: string; icon: LucideIcon }> = [
+  { value: 'LOCAL', label: 'Livraison', icon: Truck },
+  { value: 'EXPEDITION', label: 'Expédition', icon: Plane },
+  { value: 'EXPRESS', label: 'Express', icon: Zap },
 ];
 
 function orderHasDeliveryType(order: any, type: CompactDeliveryType) {
@@ -558,14 +545,14 @@ export default function Tournees() {
 
   const getStatusBadge = (tournee: any) => {
     if (tournee.stats.remisesConfirmees > 0 && tournee.stats.remisesEnAttente > 0) {
-      return <span className="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded-full">📦 Nouvelle remise</span>;
+      return <span className="tour-pill tour-amber">Nouvelle remise</span>;
     }
     if (tournee.stats.remisConfirme && tournee.stats.retourConfirme) {
-      return <span className="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded-full">✓ Terminée</span>;
+      return <span className="tour-pill tour-green">Terminée</span>;
     } else if (tournee.stats.remisConfirme) {
-      return <span className="px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800 rounded-full">🚚 En livraison</span>;
+      return <span className="tour-pill tour-blue">En livraison</span>;
     } else {
-      return <span className="px-2 py-1 text-xs font-medium bg-orange-100 text-orange-800 rounded-full">⏳ En attente</span>;
+      return <span className="tour-pill tour-orange">En attente</span>;
     }
   };
   
@@ -574,8 +561,8 @@ export default function Tournees() {
     
     if (tournee.stats.alerteCritique) {
       return (
-        <span className="px-2 py-1 text-xs font-bold bg-red-100 text-red-800 rounded-full flex items-center gap-1 animate-pulse">
-          <AlertCircle size={14} /> CRITIQUE ({tournee.stats.joursChezLivreur}j)
+        <span className="px-2 py-1 text-xs font-bold bg-red-100 text-red-800 rounded-full flex items-center gap-1">
+          <AlertCircle size={14} /> Critique ({tournee.stats.joursChezLivreur}j)
         </span>
       );
     }
@@ -608,26 +595,26 @@ export default function Tournees() {
     
     if (typeCount > 1) {
       return (
-        <span className="px-2 py-1 text-xs font-medium bg-purple-100 text-purple-800 rounded flex items-center gap-1">
-          🏠✈️ Mixte
+        <span className="tour-pill tour-purple">
+          Mixte
         </span>
       );
     } else if (expressCount > 0) {
       return (
-        <span className="px-2 py-1 text-xs font-medium bg-amber-100 text-amber-800 rounded flex items-center gap-1">
-          ⚡ Express
+        <span className="tour-pill tour-amber">
+          Express
         </span>
       );
     } else if (expeditionCount > 0) {
       return (
-        <span className="px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800 rounded flex items-center gap-1">
-          ✈️ Expédition
+        <span className="tour-pill tour-blue">
+          Expédition
         </span>
       );
     } else {
       return (
-        <span className="px-2 py-1 text-xs font-medium bg-green-100 text-green-800 rounded flex items-center gap-1">
-          🏠 Local
+        <span className="tour-pill tour-green">
+          Local
         </span>
       );
     }
@@ -651,100 +638,47 @@ export default function Tournees() {
   }, [filteredTournees]);
 
   return (
-    <div className="min-h-full space-y-6 rounded-[2rem] bg-gradient-to-br from-slate-50 via-sky-50/70 to-violet-50/80 p-4 sm:p-6">
-      {/* En-tête */}
-      <div className="flex flex-col items-start justify-between gap-5 rounded-3xl border border-white/80 bg-white/85 p-5 shadow-xl shadow-slate-200/50 backdrop-blur-xl md:flex-row md:items-center">
-        <div className="flex items-center gap-4">
-          <div className="rounded-2xl bg-gradient-to-br from-blue-600 via-indigo-600 to-violet-600 p-3 text-white shadow-lg shadow-indigo-200">
-            <Sparkles size={28} />
-          </div>
-          <div>
-            <h1 className="bg-gradient-to-r from-slate-900 via-blue-800 to-violet-700 bg-clip-text text-3xl font-bold text-transparent">
-              Gestion des Tournées
-            </h1>
-            <p className="mt-1 text-gray-600">Remise et retour des colis</p>
-          </div>
+    <div className="ag-tours">
+      <header className="tour-header">
+        <div>
+          <h1>Gestion des tournées</h1>
+          <p>Remise et retour des colis</p>
         </div>
-        
-        <div className="flex w-full flex-col gap-3 md:w-auto md:items-end">
-          {canSeeUnreturnedAlerts && (unreturnedAlerts?.totalColis || 0) > 0 && (
-            <button
-              type="button"
-              onClick={() => setUnreturnedAlertsOpen(true)}
-              className="inline-flex w-fit items-center gap-2 rounded-2xl border border-rose-200 bg-gradient-to-r from-rose-50 to-orange-50 px-4 py-2.5 text-left text-rose-800 shadow-lg shadow-rose-100 transition hover:-translate-y-0.5 hover:border-rose-300 hover:shadow-xl"
-              aria-label={`Ouvrir les alertes : ${unreturnedAlerts.totalColis} colis locaux non retournés`}
-            >
-              <span className="relative rounded-xl bg-rose-100 p-2 text-rose-700">
-                <BellRing size={20} className="animate-bounce motion-reduce:animate-none" />
-                <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 animate-pulse items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white motion-reduce:animate-none">
-                  {unreturnedAlerts.totalLivreurs}
-                </span>
-              </span>
-              <span>
-                <span className="block text-xs font-medium text-rose-600">Retours locaux en retard</span>
-                <span className="block font-bold">{unreturnedAlerts.totalColis} colis locaux chez les livreurs</span>
-              </span>
-            </button>
-          )}
-
-          {/* Statistiques rapides */}
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          <div className="rounded-xl border border-orange-200/80 bg-gradient-to-br from-orange-50 to-amber-100/70 px-4 py-2 shadow-sm shadow-orange-100">
-            <p className="text-xs text-gray-600">⏳ En attente</p>
-            <p className="text-xl font-bold text-orange-600">
-              {filteredTournees.filter((t: any) => !t.stats.remisConfirme).length}
-            </p>
-          </div>
-          <div className="rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50 to-cyan-100/70 px-4 py-2 shadow-sm shadow-blue-100">
-            <p className="text-xs text-gray-600">🚚 En livraison</p>
-            <p className="text-xl font-bold text-blue-600">
-              {filteredTournees.filter((t: any) => t.stats.remisConfirme && !t.stats.retourConfirme).length}
-            </p>
-          </div>
-          <div className="rounded-xl border border-emerald-200/80 bg-gradient-to-br from-emerald-50 to-teal-100/70 px-4 py-2 shadow-sm shadow-emerald-100">
-            <p className="text-xs text-gray-600">✓ Terminées</p>
-            <p className="text-xl font-bold text-green-600">
-              {filteredTournees.filter((t: any) => t.stats.retourConfirme).length}
-            </p>
-          </div>
-          <div className="rounded-xl border border-yellow-200/80 bg-gradient-to-br from-yellow-50 to-lime-100/70 px-4 py-2 shadow-sm shadow-yellow-100">
-            <p className="text-xs text-gray-600 flex items-center gap-1">
-              <AlertTriangle size={12} /> Retards locaux
-            </p>
-            <p className="text-xl font-bold text-yellow-600">
-              {filteredTournees.filter((t: any) => t.stats.alerteRetard).length}
-            </p>
-          </div>
-          <div className="rounded-xl border border-rose-200/80 bg-gradient-to-br from-rose-50 to-pink-100/70 px-4 py-2 shadow-sm shadow-rose-100">
-            <p className="text-xs text-gray-600 flex items-center gap-1">
-              <AlertCircle size={12} /> Critiques locales
-            </p>
-            <p className="text-xl font-bold text-red-600">
-              {filteredTournees.filter((t: any) => t.stats.alerteCritique).length}
-            </p>
-          </div>
-          </div>
-        </div>
-      </div>
+        {canSeeUnreturnedAlerts && (unreturnedAlerts?.totalColis || 0) > 0 && (
+          <button
+            type="button"
+            className="tour-warning"
+            onClick={() => setUnreturnedAlertsOpen(true)}
+            aria-label={`Ouvrir les alertes pour ${unreturnedAlerts.totalColis} colis locaux non retournés`}
+          >
+            <BellRing size={19} />
+            <span>
+              <strong>Retours locaux en retard</strong>
+              {unreturnedAlerts.totalColis} colis chez {unreturnedAlerts.totalLivreurs} livreur{unreturnedAlerts.totalLivreurs > 1 ? 's' : ''}
+            </span>
+            <ArrowUpRight size={16} />
+          </button>
+        )}
+      </header>
 
       {unreturnedAlertsOpen && unreturnedAlerts && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#182423]/50 p-3"
           onClick={() => setUnreturnedAlertsOpen(false)}
         >
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="unreturned-alerts-title"
-            className="max-h-[85dvh] w-full max-w-lg overflow-hidden rounded-3xl border border-white/50 bg-white shadow-2xl shadow-rose-950/30"
+            className="max-h-[85dvh] w-full max-w-lg overflow-hidden rounded-2xl bg-white"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-start justify-between gap-4 bg-gradient-to-r from-rose-700 via-red-600 to-orange-600 p-5 text-white">
+            <div className="tour-modal-head tour-modal-alert">
               <div className="flex items-start gap-3">
                 <span className="rounded-xl bg-white/15 p-2"><BellRing size={24} /></span>
                 <div>
                   <h2 id="unreturned-alerts-title" className="text-xl font-bold">Colis locaux non retournés</h2>
-                  <p className="mt-1 text-sm text-rose-50">
+                  <p className="mt-1 text-sm text-rose-800">
                     {unreturnedAlerts.totalColis} colis locaux chez {unreturnedAlerts.totalLivreurs} livreur(s)
                   </p>
                 </div>
@@ -752,7 +686,7 @@ export default function Tournees() {
               <button
                 type="button"
                 onClick={() => setUnreturnedAlertsOpen(false)}
-                className="rounded-xl border border-white/20 bg-white/10 p-2 text-white hover:bg-white/20"
+                className="tour-dismiss"
                 aria-label="Fermer les alertes"
               >
                 <X size={20} />
@@ -761,9 +695,9 @@ export default function Tournees() {
 
             <div className="max-h-[calc(85dvh-130px)] space-y-3 overflow-y-auto p-4 sm:p-5">
               {unreturnedAlerts.alertes.map((alerte: any) => (
-                <div key={alerte.deliverer.id} className="flex items-center justify-between gap-4 rounded-2xl border border-rose-100 bg-gradient-to-r from-rose-50/80 to-orange-50/60 p-4">
+                <div key={alerte.deliverer.id} className="flex items-center justify-between gap-4 rounded-xl border border-rose-100 bg-rose-50 p-4">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="rounded-xl bg-white p-2 text-rose-700 shadow-sm"><User size={20} /></span>
+                    <span className="rounded-xl bg-white p-2 text-rose-700"><User size={20} /></span>
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-gray-900">
                         {alerte.deliverer.prenom} {alerte.deliverer.nom}
@@ -787,214 +721,115 @@ export default function Tournees() {
         </div>
       )}
 
-      {/* Dashboard KPIs Globaux */}
       {kpis && (
-        <div className="card overflow-hidden border border-blue-200/70 bg-gradient-to-r from-blue-100/90 via-white to-violet-100/80 shadow-xl shadow-blue-200/40">
-          <h2 className="text-lg font-bold text-gray-900 mb-4 flex items-center gap-2">
-            <Package size={24} className="text-primary-600" />
-            📊 Vue d'ensemble - {dateDebut === dateFin ? formatDate(dateDebut) : `${formatDate(dateDebut)} → ${formatDate(dateFin)}`}
-          </h2>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-blue-100/60 backdrop-blur">
-              <p className="text-xs text-gray-600 mb-1">📦 Total Remis</p>
-              <p className="text-3xl font-bold text-blue-600">{kpis.totalColisRemis}</p>
-              <p className="text-xs text-gray-500 mt-1">colis confiés aux livreurs</p>
+        <section aria-label="Vue d’ensemble des tournées" className="tour-overview">
+          <div className="tour-metrics">
+            <div className="tour-metric">
+              <div><Package size={19} />Colis remis</div>
+              <strong>{kpis.totalColisRemis}</strong>
+              <span>Confiés aux livreurs</span>
             </div>
-            <div className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-emerald-100/60 backdrop-blur">
-              <p className="text-xs text-gray-600 mb-1">✅ Total Livrés</p>
-              <p className="text-3xl font-bold text-green-600">{kpis.totalColisLivres}</p>
-              <p className="text-xs text-gray-500 mt-1">colis livrés aux clients</p>
+            <div className="tour-metric">
+              <div><CheckCircle size={19} />Colis livrés</div>
+              <strong>{kpis.totalColisLivres}</strong>
+              <span>Reçus par les clients</span>
             </div>
-            <div className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-orange-100/60 backdrop-blur">
-              <p className="text-xs text-gray-600 mb-1">⏳ Total Restants</p>
-              <p className={`text-3xl font-bold ${kpis.totalColisRestants > 0 ? 'text-orange-600' : 'text-gray-400'}`}>
-                {kpis.totalColisRestants}
-              </p>
-              <p className="text-xs text-gray-500 mt-1">colis encore en circulation</p>
+            <div className="tour-metric">
+              <div><Clock size={19} />Colis restants</div>
+              <strong>{kpis.totalColisRestants}</strong>
+              <span>Encore en circulation</span>
             </div>
-            <div className="rounded-2xl border border-white/80 bg-white/90 p-4 shadow-lg shadow-violet-100/60 backdrop-blur">
-              <p className="text-xs text-gray-600 mb-1">📈 Taux de Livraison</p>
-              <p className={`text-3xl font-bold ${parseFloat(kpis.tauxLivraison as string) >= 80 ? 'text-green-600' : parseFloat(kpis.tauxLivraison as string) >= 60 ? 'text-yellow-600' : 'text-red-600'}`}>
-                {kpis.tauxLivraison}%
-              </p>
-              <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
-                <div 
-                  className={`h-2 rounded-full ${parseFloat(kpis.tauxLivraison as string) >= 80 ? 'bg-green-600' : parseFloat(kpis.tauxLivraison as string) >= 60 ? 'bg-yellow-600' : 'bg-red-600'}`}
-                  style={{ width: `${kpis.tauxLivraison}%` }}
-                ></div>
+            <div className="tour-metric">
+              <div><TrendingUp size={19} />Taux de livraison</div>
+              <strong>{String(kpis.tauxLivraison).replace('.', ',')} %</strong>
+              <div className="tour-meter" aria-hidden="true">
+                <span style={{ width: `${kpis.tauxLivraison}%` }}
+                  className={Number(kpis.tauxLivraison) >= 80 ? 'bg-[var(--ag-lime)]' : Number(kpis.tauxLivraison) >= 60 ? 'bg-amber-200' : 'bg-rose-200'} />
               </div>
             </div>
           </div>
-        </div>
+          <div className="tour-states">
+            <span><Clock />En attente <b>{filteredTournees.filter((t: any) => !t.stats.remisConfirme).length}</b></span>
+            <span><Truck />En livraison <b>{filteredTournees.filter((t: any) => t.stats.remisConfirme && !t.stats.retourConfirme).length}</b></span>
+            <span><CheckCircle />Terminées <b>{filteredTournees.filter((t: any) => t.stats.retourConfirme).length}</b></span>
+            <span><AlertTriangle />Retards locaux <b>{filteredTournees.filter((t: any) => t.stats.alerteRetard).length}</b></span>
+            <span><AlertCircle />Critiques locales <b>{filteredTournees.filter((t: any) => t.stats.alerteCritique).length}</b></span>
+          </div>
+        </section>
       )}
 
-      {/* Filtres et recherche */}
-      <div className="card relative z-10 border border-white/80 bg-white/85 shadow-xl shadow-slate-200/50 backdrop-blur-xl">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          {/* Recherche */}
-          <div className="relative md:col-span-2">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none z-10" size={20} />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Rechercher (tournée, livreur, zone...)"
-              className="input pl-10 w-full relative"
-            />
+      <section aria-label="Filtres des tournées" className="tour-filters">
+        <div className="tour-filter-head">
+          <h2><Calendar size={17} />{dateDebut === dateFin ? formatDate(dateDebut) : `${formatDate(dateDebut)} → ${formatDate(dateFin)}`}</h2>
+          <div className="tour-shortcuts" role="group" aria-label="Raccourcis de dates">
+            <button type="button" onClick={setYesterday}>Hier</button>
+            <button type="button" onClick={setToday} aria-pressed={dateDebut === today && dateFin === today}>Aujourd’hui</button>
+            <button type="button" onClick={setThisWeek}>Cette semaine</button>
+            <button type="button" onClick={setThisMonth}>Ce mois</button>
+            <button type="button" onClick={setThisYear}>Cette année</button>
           </div>
-
-          {/* Date de début */}
-          <div className="relative">
-            <Calendar className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none z-10" size={20} />
-            <input
-              type="date"
-              value={dateDebut}
-              onChange={(e) => setDateDebut(e.target.value)}
-              className="input pl-10 w-full relative bg-white"
-              placeholder="Date de début"
-            />
-            <label className="absolute -top-2 left-2 bg-white px-1 text-xs text-gray-600 z-10">Du</label>
-          </div>
-
-          {/* Date de fin */}
-          <div className="relative">
-            <Calendar className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none z-10" size={20} />
-            <input
-              type="date"
-              value={dateFin}
-              onChange={(e) => setDateFin(e.target.value)}
-              className="input pl-10 w-full relative bg-white"
-              placeholder="Date de fin"
-            />
-            <label className="absolute -top-2 left-2 bg-white px-1 text-xs text-gray-600 z-10">Au</label>
-          </div>
-
-          {/* Filtre par statut */}
-          <div className="relative">
-            <Filter className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none z-10" size={20} />
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as any)}
-              className="input pl-10 w-full relative bg-white appearance-none"
-            >
+        </div>
+        <div className="tour-inputs">
+          <label className="tour-field tour-search">
+            <Search size={17} />
+            <input type="search" className="input" aria-label="Rechercher une tournée, un livreur ou une zone"
+              value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} placeholder="Tournée, livreur, zone…" />
+          </label>
+          <label className="tour-field tour-date">
+            <span>Du</span>
+            <input type="date" className="input" value={dateDebut} onChange={(e) => setDateDebut(e.target.value)} aria-label="Date de début" />
+          </label>
+          <label className="tour-field tour-date">
+            <span>Au</span>
+            <input type="date" className="input" value={dateFin} onChange={(e) => setDateFin(e.target.value)} aria-label="Date de fin" />
+          </label>
+          <label className="tour-field">
+            <Filter size={16} />
+            <select aria-label="Statut" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} className="input">
               <option value="all">Tous les statuts</option>
-              <option value="pending">⏳ En attente remise</option>
-              <option value="remise">🚚 En livraison</option>
-              <option value="completed">✓ Terminées</option>
+              <option value="pending">En attente de remise</option>
+              <option value="remise">En livraison</option>
+              <option value="completed">Terminées</option>
             </select>
-          </div>
-
-          {/* Filtre par type de livraison */}
-          <div className="relative md:col-span-2">
-            <Truck className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none z-10" size={20} />
-            <select
-              value={deliveryTypeFilter}
-              onChange={(e) => setDeliveryTypeFilter(e.target.value as any)}
-              className="input pl-10 w-full relative bg-white appearance-none"
-            >
-              <option value="all">🌍 Tous les types</option>
-              <option value="LOCAL">🏠 Livraisons locales</option>
-              <option value="EXPEDITION">✈️ Expéditions</option>
+            <ChevronDown size={15} />
+          </label>
+          <label className="tour-field">
+            <Truck size={17} />
+            <select aria-label="Type de livraison" value={deliveryTypeFilter} onChange={(e) => setDeliveryTypeFilter(e.target.value as any)} className="input">
+              <option value="all">Tous les types</option>
+              <option value="LOCAL">Livraisons locales</option>
+              <option value="EXPEDITION">Expéditions</option>
             </select>
-          </div>
-
-          {/* Filtre par livreur */}
+            <ChevronDown size={15} />
+          </label>
           {deliverers.length > 0 && (
-            <div className="relative md:col-span-2">
-              <User className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none z-10" size={20} />
-              <select
-                value={delivererFilter}
-                onChange={(e) => setDelivererFilter(e.target.value)}
-                className="input pl-10 w-full relative bg-white appearance-none"
-              >
+            <label className="tour-field tour-driver-filter">
+              <User size={17} />
+              <select aria-label="Livreur" value={delivererFilter} onChange={(e) => setDelivererFilter(e.target.value)} className="input">
                 <option value="">Tous les livreurs</option>
-                {deliverers.map((d: any) => (
-                  <option key={d.id} value={d.id}>
-                    {d.prenom} {d.nom}
-                  </option>
-                ))}
+                {deliverers.map((d: any) => <option key={d.id} value={d.id}>{d.prenom} {d.nom}</option>)}
               </select>
-            </div>
+              <ChevronDown size={15} />
+            </label>
           )}
-
-          {/* Mode d'affichage */}
-          <div className="flex gap-2 md:col-span-2">
-            <button
-              onClick={() => setViewMode('compact')}
-              className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
-                viewMode === 'compact' 
-                  ? 'bg-primary-600 text-white' 
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              📋 Compact
-            </button>
-            <button
-              onClick={() => setViewMode('detailed')}
-              className={`flex-1 px-4 py-2 rounded-lg font-medium transition-colors ${
-                viewMode === 'detailed' 
-                  ? 'bg-primary-600 text-white' 
-                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-              }`}
-            >
-              📊 Détaillé
-            </button>
-          </div>
         </div>
+      </section>
 
-        {/* Raccourcis de dates */}
-        <div className="mt-4 pt-4 border-t border-gray-200">
-          <p className="text-sm font-medium text-gray-700 mb-2">📅 Raccourcis :</p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={setYesterday}
-              className="px-3 py-1 text-sm bg-gray-50 text-gray-700 rounded-lg hover:bg-gray-100 transition-colors border border-gray-200"
-            >
-              ⏮️ Hier
-            </button>
-            <button
-              onClick={setToday}
-              className={`px-3 py-1 text-sm rounded-lg transition-colors border ${
-                dateDebut === today
-                  ? 'bg-blue-600 text-white border-blue-600'
-                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100 border-blue-200'
-              }`}
-            >
-              📅 Aujourd'hui
-            </button>
-            <button
-              onClick={setThisWeek}
-              className="px-3 py-1 text-sm bg-green-50 text-green-700 rounded-lg hover:bg-green-100 transition-colors border border-green-200"
-            >
-              📆 Cette semaine
-            </button>
-            <button
-              onClick={setThisMonth}
-              className="px-3 py-1 text-sm bg-purple-50 text-purple-700 rounded-lg hover:bg-purple-100 transition-colors border border-purple-200"
-            >
-              🗓️ Ce mois
-            </button>
-            <button
-              onClick={setThisYear}
-              className="px-3 py-1 text-sm bg-orange-50 text-orange-700 rounded-lg hover:bg-orange-100 transition-colors border border-orange-200"
-            >
-              📊 Cette année
-            </button>
-          </div>
+      <div className="tour-results">
+        <div>
+          <h2>{viewMode === 'compact' ? 'Par livreur et par jour' : 'Détail des tournées'}</h2>
+          <p>
+            {compactGroups.length} groupe{compactGroups.length > 1 && 's'} · {filteredTournees.length} assignation{filteredTournees.length > 1 && 's'}
+            {dateDebut === today && dateFin === today && ' · Aujourd’hui'}
+            {searchTerm && ` pour « ${searchTerm} »`}
+            {deliveryTypeFilter !== 'all' && (deliveryTypeFilter === 'LOCAL' ? ' · Livraisons locales' : ' · Expéditions')}
+          </p>
         </div>
-
-        {/* Compteur de résultats */}
-        {searchTerm || statusFilter !== 'all' || delivererFilter || deliveryTypeFilter !== 'all' ? (
-          <div className="mt-4 pt-4 border-t border-gray-200">
-            <p className="text-sm text-gray-600">
-              <strong>{compactGroups.length}</strong> bloc(s) journalier(s) • {filteredTournees.length} assignation(s)
-              {searchTerm && ` pour "${searchTerm}"`}
-              {deliveryTypeFilter !== 'all' && ` • Type: ${deliveryTypeFilter === 'LOCAL' ? '🏠 Locales' : '✈️ Expéditions'}`}
-            </p>
-          </div>
-        ) : null}
+        <div className="tour-switch" role="group" aria-label="Mode d’affichage">
+          <button type="button" aria-pressed={viewMode === 'compact'} onClick={() => setViewMode('compact')}><LayoutGrid size={15} />Compact</button>
+          <button type="button" aria-pressed={viewMode === 'detailed'} onClick={() => setViewMode('detailed')}><List size={17} />Détaillé</button>
+        </div>
       </div>
-
       {/* Liste des tournées */}
       {isLoading || returnToValidatedMutation.isPending ? (
         <div className="flex justify-center py-12">
@@ -1024,29 +859,8 @@ export default function Tournees() {
         </div>
       ) : viewMode === 'compact' ? (
         /* MODE COMPACT - Cartes journalières */
-        <div className="space-y-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-gray-900 capitalize">
-                {dateDebut === dateFin
-                  ? `Blocs du ${formatDate(dateDebut)}`
-                  : `Blocs du ${formatDate(dateDebut)} au ${formatDate(dateFin)}`}
-              </h2>
-              <p className="text-sm text-gray-500">
-                {compactGroups.length} bloc(s) • {filteredTournees.length} assignation(s)
-              </p>
-            </div>
-            {dateDebut === today && dateFin === today && (
-              <span className="inline-flex w-fit items-center gap-1 rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-700">
-                <Calendar size={14} /> Aujourd'hui
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-            {compactGroups.map((group: any, index: number) => {
-              const palette = compactCardPalettes[index % compactCardPalettes.length];
-              return (
+        <div className="tour-groups">
+          {compactGroups.map((group: any) => (
               <button
                 type="button"
                 key={group.key}
@@ -1056,72 +870,39 @@ export default function Tournees() {
                   setSelectedRefusedOrderIds([]);
                   setSelectedCompactGroup(group);
                 }}
-                className={`relative w-full overflow-hidden rounded-3xl border p-5 text-left shadow-lg transition-all duration-300 hover:-translate-y-1 hover:shadow-2xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 ${palette.card} ${
-                  group.stats.alerteCritique
-                    ? 'border-red-400'
-                    : group.stats.alerteRetard
-                      ? 'border-orange-300'
-                      : ''
-                }`}
+                className="tour-group"
+                data-alert={group.stats.alerteCritique ? 'critical' : group.stats.alerteRetard ? 'late' : undefined}
                 aria-label={`Ouvrir les détails de ${group.deliverer.prenom} ${group.deliverer.nom} pour ${group.dayLabel}`}
               >
-                <span className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${palette.accent}`} aria-hidden="true"></span>
-                <span className="flex items-start justify-between gap-3">
-                  <span className="flex min-w-0 items-start gap-3">
-                    <span className={`rounded-2xl p-3 ${palette.icon}`}>
-                      <Truck size={22} />
-                    </span>
-                      <span className="min-w-0">
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-gray-900">
-                            {group.deliverer.prenom} {group.deliverer.nom}
-                          </span>
-                          {getDeliveryTypeBadge(group)}
-                        </span>
-                        <span className="mt-1 block text-sm capitalize text-gray-500">{group.dayLabel}</span>
-                    </span>
+                <span className="tour-profile">
+                  <span className="tour-avatar" aria-hidden="true">{group.deliverer.prenom?.[0]}{group.deliverer.nom?.[0]}</span>
+                  <span className="tour-driver">
+                    <strong>{group.deliverer.prenom} {group.deliverer.nom}</strong>
+                    <span>{group.dayLabel}</span>
                   </span>
-                  <span className="shrink-0">{getStatusBadge(group)}</span>
+                  <span className="tour-open"><ArrowUpRight size={18} /></span>
                 </span>
-
-                <span className="mt-4 flex flex-wrap items-center gap-2 text-sm text-gray-600">
-                  <span className="inline-flex items-center gap-1 font-medium text-gray-800">
-                    <Package size={15} /> {group.tournees.length} assignation(s)
-                  </span>
-                  <span>•</span>
-                  <span>{group.stats.totalOrders} colis</span>
+                <span className="tour-meta">
+                  <span>{group.tournees.length} assignation{group.tournees.length > 1 && 's'} · {group.stats.totalOrders} colis</span>
+                  {getDeliveryTypeBadge(group)}
+                  {getStatusBadge(group)}
                 </span>
-
-                <span className="mt-4 grid grid-cols-3 gap-3">
-                  <span className="rounded-2xl border border-white/80 bg-white/80 p-3 text-center shadow-sm backdrop-blur">
-                    <span className="block text-xs text-gray-500">Remis</span>
-                    <span className="block text-2xl font-bold text-blue-600">{group.stats.colisRemis}</span>
-                  </span>
-                  <span className="rounded-2xl border border-white/80 bg-emerald-50/90 p-3 text-center shadow-sm backdrop-blur">
-                    <span className="block text-xs text-gray-500">Livrés</span>
-                    <span className="block text-2xl font-bold text-green-600">{group.stats.livrees}</span>
-                  </span>
-                  <span className="rounded-2xl border border-white/80 bg-orange-50/90 p-3 text-center shadow-sm backdrop-blur">
-                    <span className="block text-xs text-gray-500">Restants</span>
-                    <span className={`block text-2xl font-bold ${group.stats.colisRestants > 0 ? 'text-orange-600' : 'text-gray-400'}`}>
-                      {group.stats.colisRestants}
-                    </span>
-                  </span>
+                <span className="tour-figures">
+                  <span>Remis<strong>{group.stats.colisRemis}</strong></span>
+                  <span>Livrés<strong>{group.stats.livrees}</strong></span>
+                  <span>Restants<strong className={group.stats.colisRestants > 0 ? 'tour-out' : ''}>{group.stats.colisRestants}</strong></span>
                 </span>
-
               </button>
-              );
-            })}
-          </div>
+          ))}
         </div>
       ) : (
         /* MODE DÉTAILLÉ - Cartes */
         <div className="space-y-4">
           {filteredTournees.map((tournee: any) => (
-            <div key={tournee.id} className={`card ${tournee.stats.alerteCritique ? 'border-2 border-red-500' : tournee.stats.alerteRetard ? 'border-2 border-orange-400' : ''}`}>
-              <div className="flex items-center justify-between mb-4">
+            <div key={tournee.id} className="tour-detail" data-alert={tournee.stats.alerteCritique ? 'critical' : tournee.stats.alerteRetard ? 'late' : undefined}>
+              <div className="tour-detail-head">
                 <div className="flex items-center gap-3">
-                  <div className={`p-3 rounded-lg ${tournee.stats.alerteCritique ? 'bg-red-100 text-red-600' : tournee.stats.alerteRetard ? 'bg-orange-100 text-orange-600' : 'bg-primary-100 text-primary-600'}`}>
+                  <div className={`p-3 rounded-xl ${tournee.stats.alerteCritique ? 'bg-red-100 text-red-600' : tournee.stats.alerteRetard ? 'bg-orange-100 text-orange-600' : 'bg-primary-100 text-teal-800'}`}>
                     <Truck size={24} />
                   </div>
                   <div>
@@ -1136,14 +917,14 @@ export default function Tournees() {
                     </p>
                     {tournee.stats.dateRemise && (
                       <p className="text-xs text-gray-500 mt-1">
-                        📅 Remise: {formatDate(tournee.stats.dateRemise)}
+                        Remise: {formatDate(tournee.stats.dateRemise)}
                         {tournee.stats.dateRetour && ` → Retour: ${formatDate(tournee.stats.dateRetour)}`}
                       </p>
                     )}
                   </div>
                 </div>
                 <div className="text-right">
-                  <p className="text-2xl font-bold text-primary-600">
+                  <p className="text-2xl font-bold text-teal-800">
                     {tournee.stats.colisRemis} colis remis
                   </p>
                   <p className="text-sm text-gray-600">
@@ -1156,33 +937,16 @@ export default function Tournees() {
               </div>
 
               {/* Statut de la tournée */}
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-4">
-                <div className="p-3 bg-blue-50 rounded-lg text-center">
-                  <p className="text-xs text-gray-600">Remis</p>
-                  <p className="text-xl font-bold text-blue-600">{tournee.stats.colisRemis}</p>
-                </div>
-                <div className="p-3 bg-green-50 rounded-lg text-center">
-                  <p className="text-xs text-gray-600">Livrés</p>
-                  <p className="text-xl font-bold text-green-600">{tournee.stats.livrees}</p>
-                </div>
-                <div className={`p-3 rounded-lg text-center ${tournee.stats.colisRestants > 0 ? 'bg-orange-50' : 'bg-gray-50'}`}>
-                  <p className="text-xs text-gray-600">Restants</p>
-                  <p className={`text-xl font-bold ${tournee.stats.colisRestants > 0 ? 'text-orange-600' : 'text-gray-400'}`}>
-                    {tournee.stats.colisRestants}
-                  </p>
-                </div>
-                <div className="p-3 bg-yellow-50 rounded-lg text-center">
-                  <p className="text-xs text-gray-600">En attente</p>
-                  <p className="text-xl font-bold text-yellow-600">{tournee.stats.enAttente}</p>
-                </div>
-                <div className="p-3 bg-red-50 rounded-lg text-center">
-                  <p className="text-xs text-gray-600">Refusés</p>
-                  <p className="text-xl font-bold text-red-600">{tournee.stats.refusees + tournee.stats.annulees}</p>
-                </div>
+              <div className="tour-totals">
+                <div>Remis<strong>{tournee.stats.colisRemis}</strong></div>
+                <div>Livrés<strong>{tournee.stats.livrees}</strong></div>
+                <div>Restants<strong className={tournee.stats.colisRestants > 0 ? 'tour-out' : ''}>{tournee.stats.colisRestants}</strong></div>
+                <div>En attente<strong>{tournee.stats.enAttente}</strong></div>
+                <div>Refusés<strong>{tournee.stats.refusees + tournee.stats.annulees}</strong></div>
               </div>
 
               {/* Actions */}
-              <div className="flex gap-2 pt-4 border-t border-gray-200">
+              <div className="tour-actions">
                 {!tournee.stats.remisConfirme ? (
                   <button
                     onClick={() => openRemiseModal(tournee)}
@@ -1201,7 +965,7 @@ export default function Tournees() {
                   </button>
                 ) : (
                   <div className="flex-1 p-3 bg-green-50 border border-green-200 rounded-lg text-center">
-                    <span className="text-green-700 font-medium">✓ Tournée terminée et traitée</span>
+                    <span className="text-green-700 font-medium">Tournée terminée et traitée</span>
                   </div>
                 )}
                 <button
@@ -1222,7 +986,7 @@ export default function Tournees() {
       {/* Fenêtre de détail d'un bloc journalier */}
       {selectedCompactGroup && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/60 p-2 backdrop-blur-sm sm:p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-[#182423]/50 p-2 sm:p-4"
           onClick={() => {
             setCompactRemiseConfirmationOpen(false);
             setSelectedRefusedOrderIds([]);
@@ -1233,19 +997,19 @@ export default function Tournees() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="compact-group-title"
-            className="flex max-h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-[2rem] border border-white/40 bg-white/95 shadow-2xl shadow-blue-950/30 sm:max-h-[90dvh]"
+            className="flex max-h-[calc(100dvh-1rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white sm:max-h-[90dvh]"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="z-10 flex shrink-0 items-start justify-between gap-4 border-b border-white/10 bg-gradient-to-r from-slate-950 via-blue-900 to-violet-900 p-4 text-white sm:p-6">
+            <div className="tour-modal-head">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 id="compact-group-title" className="text-xl font-bold text-white">
+                  <h2 id="compact-group-title" className="text-xl font-bold">
                     {selectedCompactGroup.deliverer.prenom} {selectedCompactGroup.deliverer.nom}
                   </h2>
                   {getDeliveryTypeBadge(selectedCompactGroup)}
                 </div>
-                <p className="mt-1 text-sm capitalize text-blue-100">{selectedCompactGroup.dayLabel}</p>
-                <p className="mt-1 text-sm text-slate-200">
+                <p className="mt-1 text-sm capitalize">{selectedCompactGroup.dayLabel}</p>
+                <p className="mt-1 text-xs">
                   {selectedCompactGroup.tournees.length} assignation(s) • {selectedCompactGroup.stats.totalOrders} colis
                 </p>
               </div>
@@ -1256,22 +1020,18 @@ export default function Tournees() {
                   setSelectedRefusedOrderIds([]);
                   setSelectedCompactGroup(null);
                 }}
-                className="rounded-xl border border-white/20 bg-white/10 p-2 text-white hover:bg-white/20"
+                className="tour-dismiss"
                 aria-label="Fermer"
               >
                 <X size={22} />
               </button>
             </div>
 
-            <div className="grid shrink-0 grid-cols-3 gap-2 border-b border-white/70 bg-gradient-to-r from-sky-50 via-violet-50 to-orange-50 p-3 sm:p-4" role="tablist" aria-label="Type de livraison">
+            <div className="tour-tabs" role="tablist" aria-label="Type de livraison">
               {compactDeliveryTypes.map((type) => {
                 const typeCount = getOrdersForDeliveryType(selectedCompactGroup.orders, type.value).length;
                 const isActive = compactGroupType === type.value;
-                const activeTypeClass = type.value === 'LOCAL'
-                  ? 'border-emerald-500 bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-lg shadow-emerald-200'
-                  : type.value === 'EXPEDITION'
-                    ? 'border-blue-500 bg-gradient-to-r from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-200'
-                    : 'border-orange-500 bg-gradient-to-r from-orange-500 to-rose-500 text-white shadow-lg shadow-orange-200';
+                const Icon = type.icon;
                 return (
                   <button
                     key={type.value}
@@ -1282,15 +1042,11 @@ export default function Tournees() {
                       setCompactGroupType(type.value);
                       setSelectedRefusedOrderIds([]);
                     }}
-                    className={`flex min-w-0 flex-col items-center justify-center rounded-2xl border px-2 py-3 text-center transition-all duration-200 sm:flex-row sm:gap-2 ${
-                      isActive
-                        ? activeTypeClass
-                        : 'border-white bg-white/85 text-gray-700 shadow-sm hover:-translate-y-0.5 hover:border-blue-300 hover:bg-white'
-                    }`}
+                    className="tour-tab"
                   >
-                    <span aria-hidden="true">{type.icon}</span>
-                    <span className="font-medium">{type.label}</span>
-                    <span className={`text-xs ${isActive ? 'text-blue-100' : 'text-gray-500'}`}>({typeCount})</span>
+                    <Icon aria-hidden="true" size={17} />
+                    <span>{type.label}</span>
+                    <span>({typeCount})</span>
                   </button>
                 );
               })}
@@ -1299,8 +1055,8 @@ export default function Tournees() {
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6">
               <div className={`mb-6 rounded-2xl border p-4 ${
                 selectedCompactGroupPendingRemise.tournees.length > 0
-                  ? 'border-amber-200 bg-gradient-to-r from-amber-50 to-orange-50'
-                  : 'border-emerald-200 bg-gradient-to-r from-emerald-50 to-teal-50'
+                  ? 'border-amber-200 bg-amber-50'
+                  : 'border-emerald-200 bg-emerald-50'
               }`}>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -1333,7 +1089,7 @@ export default function Tournees() {
                     <button
                       type="button"
                       onClick={() => setCompactRemiseConfirmationOpen(true)}
-                      className="rounded-xl bg-gradient-to-r from-violet-600 to-purple-700 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-violet-200 hover:from-violet-700 hover:to-purple-800"
+                      className="btn btn-primary"
                     >
                       {selectedCompactGroupPendingRemise.confirmedTournees.length > 0 ? 'Confirmer la nouvelle remise' : 'Marquer « Remise »'}
                     </button>
@@ -1357,7 +1113,7 @@ export default function Tournees() {
                         type="button"
                         onClick={() => confirmCompactGroupRemiseMutation.mutate(selectedCompactGroup)}
                         disabled={confirmCompactGroupRemiseMutation.isPending}
-                        className="rounded-lg bg-gradient-to-r from-violet-600 to-purple-700 px-3 py-2 text-sm font-semibold text-white hover:from-violet-700 hover:to-purple-800 disabled:opacity-60"
+                        className="btn btn-primary disabled:opacity-60"
                       >
                         {confirmCompactGroupRemiseMutation.isPending ? 'Confirmation…' : 'Confirmer la remise'}
                       </button>
@@ -1386,7 +1142,7 @@ export default function Tournees() {
               </h3>
 
               {canConfirmStock && refusedCompactGroupOrders.length > 0 && (
-                <div className="mb-3 flex flex-col gap-3 rounded-2xl border border-rose-200 bg-gradient-to-r from-rose-50 via-white to-orange-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="mb-3 flex flex-col gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <p className="font-semibold text-rose-900">
                       {refusedCompactGroupOrders.length} colis refusé(s) disponible(s)
@@ -1404,7 +1160,7 @@ export default function Tournees() {
                       returnRefusedToStoreMutation.mutate(selectedRefusedOrderIds);
                     }}
                     disabled={selectedRefusedOrderIds.length === 0 || returnRefusedToStoreMutation.isPending}
-                    className="rounded-xl bg-gradient-to-r from-rose-600 to-orange-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-rose-200 hover:from-rose-700 hover:to-orange-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="btn btn-danger disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {returnRefusedToStoreMutation.isPending
                       ? 'Enregistrement…'
@@ -1414,9 +1170,9 @@ export default function Tournees() {
               )}
 
               {selectedCompactGroupOrders.length > 0 ? (
-                <div className="overflow-x-auto rounded-2xl border border-blue-100 bg-white shadow-lg shadow-blue-100/50">
+                <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white">
                   <table className="w-full text-sm" style={{ minWidth: '900px' }}>
-                    <thead className="bg-gradient-to-r from-slate-50 via-blue-50 to-violet-50">
+                    <thead className="bg-slate-50">
                       <tr>
                         <th className="px-3 py-3 text-center">
                           {canConfirmStock && refusedCompactGroupOrders.length > 0 ? (
@@ -1429,7 +1185,7 @@ export default function Tournees() {
                                 setSelectedRefusedOrderIds(event.target.checked ? refusedIds : []);
                               }}
                               className="h-4 w-4 rounded border-gray-300 text-rose-600 focus:ring-rose-500"
-                            />
+                           />
                           ) : (
                             <span className="text-gray-300">—</span>
                           )}
@@ -1469,7 +1225,7 @@ export default function Tournees() {
                                   ));
                                 }}
                                 className="h-4 w-4 rounded border-gray-300 text-rose-600 focus:ring-rose-500"
-                              />
+                             />
                             ) : (
                               <span className="text-gray-300">—</span>
                             )}
@@ -1481,7 +1237,7 @@ export default function Tournees() {
                           <td className="px-3 py-3">
                             <p className="max-w-[160px] truncate" title={order.produitNom}>{order.produitNom}</p>
                           </td>
-                          <td className="px-3 py-3 text-center font-semibold text-blue-600">×{order.quantite}</td>
+                          <td className="px-3 py-3 text-center font-semibold text-teal-800">×{order.quantite}</td>
                           <td className="whitespace-nowrap px-3 py-3 text-right font-medium">{formatCurrency(order.montant)}</td>
                           <td className="px-3 py-3 text-xs">
                             <p className="max-w-[200px] truncate text-gray-600" title={order.noteGestionnaire || order.noteAppelant || ''}>
@@ -1504,7 +1260,7 @@ export default function Tournees() {
                                   returnToValidatedMutation.mutate({ orderId: order.id });
                                 }}
                                 disabled={returnToValidatedMutation.isPending}
-                                className="rounded-lg bg-gradient-to-r from-orange-500 to-rose-500 px-3 py-1.5 text-xs font-medium text-white shadow-sm shadow-orange-200 hover:from-orange-600 hover:to-rose-600 disabled:opacity-60"
+                                className="rounded-lg bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-800 hover:bg-rose-100 disabled:opacity-60"
                               >
                                 Retourner
                               </button>
@@ -1524,7 +1280,7 @@ export default function Tournees() {
               )}
 
               {selectedCompactGroupOrders.length > 0 && (
-                <div className="mt-6 grid grid-cols-1 gap-3 rounded-2xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-violet-50 p-4 sm:grid-cols-3">
+                <div className="tour-amounts">
                   <div>
                     <p className="text-xs text-gray-500">Montant total</p>
                     <p className="mt-1 text-lg font-bold text-blue-700">{formatCurrency(selectedCompactGroupSummary.totalAmount)}</p>
@@ -1546,8 +1302,8 @@ export default function Tournees() {
 
       {/* Modal de confirmation de remise */}
       {modalType === 'remise' && selectedTournee && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
-          <div className="bg-white rounded-lg p-4 sm:p-6 max-w-lg w-full my-8">
+        <div className="fixed inset-0 bg-[#182423]/50 flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl p-4 sm:p-6 max-w-lg w-full my-8">
             <h2 className="text-xl font-bold mb-4">Confirmer la remise des colis</h2>
             
             <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
@@ -1563,12 +1319,12 @@ export default function Tournees() {
             {/* Détail des produits à remettre */}
             {tourneeDetail?.produitsSummary && (
               <div className="mb-6">
-                <h3 className="text-sm font-semibold text-gray-900 mb-3">📦 Produits à remettre au livreur :</h3>
+                <h3 className="text-sm font-semibold text-gray-900 mb-3">Produits à remettre au livreur :</h3>
                 <div className="space-y-2">
                   {tourneeDetail.produitsSummary.map((produit: any, index: number) => (
                     <div key={index} className="flex items-center justify-between p-3 bg-green-50 border border-green-200 rounded-lg">
                       <div className="flex items-center gap-2">
-                        <span className="text-2xl">📦</span>
+                        <Package size={20} aria-hidden="true" />
                         <div>
                           <p className="font-medium text-gray-900">{produit.produitNom}</p>
                           <p className="text-xs text-gray-600">
@@ -1598,7 +1354,7 @@ export default function Tournees() {
                 className="input"
                 min="0"
                 required
-              />
+             />
               <p className="text-xs text-gray-500 mt-1">
                 Confirmez le nombre total de colis physiques remis au livreur
               </p>
@@ -1629,8 +1385,8 @@ export default function Tournees() {
 
       {/* Modal de confirmation de retour */}
       {modalType === 'retour' && selectedTournee && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
-          <div className="bg-white rounded-lg p-4 sm:p-6 max-w-lg w-full my-8">
+        <div className="fixed inset-0 bg-[#182423]/50 flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl p-4 sm:p-6 max-w-lg w-full my-8">
             <h2 className="text-xl font-bold mb-4">Confirmer le retour des colis</h2>
             
             <div className="mb-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
@@ -1715,7 +1471,7 @@ export default function Tournees() {
                 className="input"
                 min="0"
                 required
-              />
+             />
               <p className="text-xs text-gray-500 mt-1">
                 Incluez les retours partiels déjà reçus pour cette tournée.
               </p>
@@ -1729,7 +1485,7 @@ export default function Tournees() {
                   return ecart !== 0 ? (
                     <div className={`p-4 rounded-lg ${ecart > 0 ? 'bg-red-50 border border-red-200' : 'bg-orange-50 border border-orange-200'}`}>
                       <p className="text-sm font-medium text-gray-900 mb-2">
-                        ⚠️ Écart détecté : {Math.abs(ecart)} colis {ecart > 0 ? 'manquant(s)' : 'en trop'}
+                        Écart détecté : {Math.abs(ecart)} colis {ecart > 0 ? 'manquant(s)' : 'en trop'}
                       </p>
                       <textarea
                         value={ecartMotif}
@@ -1737,12 +1493,12 @@ export default function Tournees() {
                         placeholder="Expliquez la raison de cet écart (obligatoire)"
                         className="input min-h-[80px]"
                         required
-                      />
+                     />
                     </div>
                   ) : (
                     <div className="p-4 bg-green-50 border border-green-200 rounded-lg">
                       <p className="text-sm font-medium text-green-700">
-                        ✓ Aucun écart détecté. Compte correct !
+                        Aucun écart détecté. Compte correct !
                       </p>
                     </div>
                   );
@@ -1776,8 +1532,8 @@ export default function Tournees() {
 
       {/* Modal de détails */}
       {modalType === 'detail' && selectedTournee && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
-          <div className="bg-white rounded-lg p-4 sm:p-6 max-w-4xl w-full my-8">
+        <div className="fixed inset-0 bg-[#182423]/50 flex items-center justify-center p-2 sm:p-4 z-50 overflow-y-auto">
+          <div className="bg-white rounded-2xl p-4 sm:p-6 max-w-4xl w-full my-8">
             <h2 className="text-2xl font-bold mb-4">{selectedTournee.nom}</h2>
 
             {!tourneeDetail ? (
@@ -1794,9 +1550,9 @@ export default function Tournees() {
                 {selectedTournee.stats.alerteCritique && (
                   <div className="mb-4 p-4 bg-red-50 border-2 border-red-500 rounded-lg">
                     <div className="flex items-center gap-2 text-red-800">
-                      <AlertCircle size={24} className="animate-pulse" />
+                      <AlertCircle size={24} />
                       <div>
-                        <p className="font-bold">⚠️ SITUATION CRITIQUE</p>
+                        <p className="font-bold">Situation critique</p>
                         <p className="text-sm">Colis chez le livreur depuis {selectedTournee.stats.joursChezLivreur} jours ! {selectedTournee.stats.colisRestants} colis non livrés.</p>
                       </div>
                     </div>
@@ -1816,22 +1572,22 @@ export default function Tournees() {
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                   <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
-                    <h3 className="font-semibold text-gray-700 mb-3">📦 Colis remis</h3>
+                    <h3 className="font-semibold text-gray-700 mb-3">Colis remis</h3>
                     <div className="space-y-2 text-sm">
                       <div className="flex justify-between items-center">
                         <span>Total remis:</span>
-                        <span className="font-bold text-blue-600 text-xl">{selectedTournee.stats.colisRemis}</span>
+                        <span className="font-bold text-teal-800 text-xl">{selectedTournee.stats.colisRemis}</span>
                       </div>
                       {selectedTournee.stats.dateRemise && (
                         <p className="text-xs text-gray-600">
-                          📅 {formatDate(selectedTournee.stats.dateRemise)}
+                          {formatDate(selectedTournee.stats.dateRemise)}
                         </p>
                       )}
                     </div>
                   </div>
 
                   <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                    <h3 className="font-semibold text-gray-700 mb-3">✓ Statuts</h3>
+                    <h3 className="font-semibold text-gray-700 mb-3">Statuts</h3>
                     <div className="space-y-1 text-sm">
                       <div className="flex justify-between">
                         <span>Livrés:</span>
@@ -1849,7 +1605,7 @@ export default function Tournees() {
                   </div>
 
                   <div className={`border rounded-lg p-4 ${selectedTournee.stats.colisRestants > 0 ? 'bg-orange-50 border-orange-200' : 'bg-gray-50 border-gray-200'}`}>
-                    <h3 className="font-semibold text-gray-700 mb-3">⏳ Suivi</h3>
+                    <h3 className="font-semibold text-gray-700 mb-3">Suivi</h3>
                     <div className="space-y-2 text-sm">
                       <div className="flex justify-between items-center">
                         <span>Restants:</span>
@@ -1865,7 +1621,7 @@ export default function Tournees() {
                       )}
                       {selectedTournee.stats.dateRetour && (
                         <p className="text-xs text-gray-600">
-                          ✓ Retour: {formatDate(selectedTournee.stats.dateRetour)}
+                          Retour: {formatDate(selectedTournee.stats.dateRetour)}
                         </p>
                       )}
                     </div>
@@ -1875,15 +1631,15 @@ export default function Tournees() {
                 {/* Produits de la tournée */}
                 {tourneeDetail?.produitsSummary && tourneeDetail.produitsSummary.length > 0 && (
                   <div className="mb-6">
-                    <h3 className="font-semibold text-gray-700 mb-3">📦 Produits de la tournée</h3>
+                    <h3 className="font-semibold text-gray-700 mb-3">Produits de la tournée</h3>
                     <div className="space-y-2">
                       {tourneeDetail.produitsSummary.map((produit: any, index: number) => (
                         <div key={index} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
                           <span className="font-medium">{produit.produitNom}</span>
                           <div className="flex gap-4 text-sm">
-                            <span className="text-green-600">✓ Livrées: {produit.quantiteLivree}</span>
-                            <span className="text-red-600">↩ Retour: {produit.quantiteRetour}</span>
-                            <span className="font-semibold text-blue-600">Total: {produit.quantiteTotal}</span>
+                            <span className="text-green-600">Livrées: {produit.quantiteLivree}</span>
+                            <span className="text-red-600">Retour: {produit.quantiteRetour}</span>
+                            <span className="font-semibold text-teal-800">Total: {produit.quantiteTotal}</span>
                           </div>
                         </div>
                       ))}
@@ -1893,7 +1649,7 @@ export default function Tournees() {
 
                 {/* Liste des commandes */}
                 <div className="mb-6">
-                  <h3 className="font-semibold text-gray-700 mb-3">📋 Commandes ({tourneeDetail?.tournee?.orders?.length || 0})</h3>
+                  <h3 className="font-semibold text-gray-700 mb-3">Commandes ({tourneeDetail?.tournee?.orders?.length || 0})</h3>
                   <div className="border border-gray-200 rounded-lg overflow-x-auto">
                     <table className="w-full text-sm" style={{ minWidth: '900px' }}>
                       <thead className="bg-gray-50">
@@ -1920,7 +1676,7 @@ export default function Tournees() {
                               <div className="truncate" title={order.produitNom}>{order.produitNom}</div>
                             </td>
                             <td className="px-3 py-2 text-center">
-                              <span className="font-semibold text-blue-600">×{order.quantite}</span>
+                              <span className="font-semibold text-teal-800">×{order.quantite}</span>
                             </td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
                               <span className="font-medium">{formatCurrency(order.montant)}</span>
@@ -1930,18 +1686,18 @@ export default function Tournees() {
                                 <div className="space-y-1">
                                   <div className="bg-purple-50 px-2 py-1 rounded border border-purple-200">
                                     <span className="text-xs text-purple-900 font-medium truncate block" title={order.noteGestionnaire}>
-                                      📝 {order.noteGestionnaire}
+                                      Gestionnaire · {order.noteGestionnaire}
                                     </span>
                                   </div>
                                   {order.noteAppelant && (
                                     <span className="text-gray-600 truncate block" title={order.noteAppelant}>
-                                      💬 {order.noteAppelant}
+                                      Appelant · {order.noteAppelant}
                                     </span>
                                   )}
                                 </div>
                               ) : order.noteAppelant ? (
                                 <span className="text-gray-600 truncate block" title={order.noteAppelant}>
-                                  💬 {order.noteAppelant}
+                                  Appelant · {order.noteAppelant}
                                 </span>
                               ) : !order.noteLivreur ? (
                                 <span className="text-gray-400">-</span>
@@ -1984,7 +1740,7 @@ export default function Tournees() {
                     <div className="grid grid-cols-3 gap-4 text-center">
                       <div>
                         <p className="text-xs text-gray-600 mb-1">Montant total</p>
-                        <p className="text-lg font-bold text-blue-600">
+                        <p className="text-lg font-bold text-teal-800">
                           {formatCurrency(
                             tourneeDetail.tournee.orders.reduce((sum: number, order: any) => sum + order.montant, 0)
                           )}

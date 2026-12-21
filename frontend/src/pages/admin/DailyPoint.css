@@ -1,44 +1,39 @@
 #af-point {
- --af-page: #f4f6fa; --af-panel: #fff; --af-ink: #14253b;
- --af-muted: #596a80; --af-line: #dfe5ee; --af-blue: #2254c9;
- --af-btn: #2456c9; --af-good: #06765a; --af-gbg: #e1f6ed;
- --af-amber: #995006; --af-abg: #fff1da; --af-bbg: #eaf0ff;
- --af-red: #ac3540; --af-soft: #f8fafe; --af-gap: 14px;
- font-size: 14px; line-height: 1.4; font-variant-numeric:tabular-nums; color: var(--af-ink); background: var(--af-page);
- border: 1px solid var(--af-line); border-radius: 17px; container:afbox / inline-size; overflow: hidden; text-align: left
+ --af-panel: #fff; --af-ink: var(--ag-ink);
+ --af-muted: var(--ag-muted); --af-line: var(--ag-line); --af-blue: #076562;
+ --af-btn: var(--ag-teal); --af-good: #076749; --af-gbg: #d9f7e9;
+ --af-amber: #874d08; --af-abg: #fff0d9; --af-bbg: #e0f5f0;
+ --af-red: #ab3942; --af-soft: #f7f9f9; --af-gap: 13px;
+ font-size: 14px; line-height: 1.4; font-variant-numeric:tabular-nums; color: var(--af-ink); container:afbox / inline-size; text-align: left
 }
 #af-point * {box-sizing:border-box}
 #af-point [hidden] {display: none!important}
 #af-point h1,#af-point h2,#af-point h3 {margin: 0; color: var(--af-ink); font-family: inherit}
-#af-point h1 {font-size: 24px; letter-spacing:-.7px; font-weight: 730; line-height: 1.22}
+#af-point h1 {font-size:clamp(25px,2.5vw,34px); letter-spacing:-.045em; font-weight:800; line-height: 1.22}
 #af-point h2 {font-size: 16px; font-weight: 670}
 #af-point h3 {font-size: 14px; font-weight: 650}
 #af-point button,#af-point input,#af-point select {font: inherit; color: inherit; min-width: 0; max-width: 100%}
 #af-point button {display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-height: 38px; border: 1px solid var(--af-line); border-radius: 8px; background: var(--af-panel); padding: 7px 12px; font-weight: 600; font-size: 13px; white-space: nowrap; cursor: pointer}
 #af-point button:hover:not(:disabled) {background: var(--af-bbg); color: var(--af-blue)}
 #af-point button:disabled {opacity:.55; cursor:default}
-#af-point .af-brand,#af-point .af-top,#af-point .af-flex,#af-point .af-identity,#af-point .af-date,#af-point nav {display: flex; align-items: center; gap: 10px}
-#af-point .af-brand {padding: 14px 22px; background: var(--af-panel); border-bottom: 1px solid var(--af-line)}
-#af-point .af-logo {display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--af-btn); color: #fff}
-#af-point .af-brand strong {font-size: 17px; letter-spacing:-.45px}
-#af-point .af-muted,#af-point .af-crumb,#af-point small {color: var(--af-muted); font-size: 12px; font-weight: 450}
-#af-point .af-crumb {font-size: 13px; margin-left: 4px}
-#af-point .af-main {padding: 20px 22px 16px}
+#af-point .af-tools,#af-point .af-top,#af-point .af-flex,#af-point .af-identity,#af-point .af-date,#af-point nav {display: flex; align-items: center; gap: 10px}
+#af-point .af-muted,#af-point small {color:var(--af-muted); font-size:12px; font-weight:550}
+#af-point .af-main {padding-bottom:15px}
 #af-point .af-top,#af-point .af-flex {justify-content: space-between; flex-wrap: wrap}
-#af-point .af-top {margin-bottom: 17px}
+#af-point .af-top {margin-bottom:22px}
 #af-point #af-description {margin-top: 4px; font-size: 13px}
 #af-point .af-date {gap: 0; background: var(--af-panel); border-radius: 10px; border: 1px solid var(--af-line); padding: 2px}
-#af-point .af-date button {font-size: 22px; line-height: 1; font-weight: 400; padding: 0 11px; border: 0; color: var(--af-muted)}
-#af-point .af-date label {position: relative; display: flex; align-items: center; justify-content: center; min-height: 38px; gap: 9px; padding: 0 9px; min-width: 155px; font-weight: 650; font-size: 13px}
+#af-point .af-date button {font-size: 22px; line-height: 1; font-weight: 400; padding: 0 9px; border: 0; color: var(--af-muted)}
+#af-point .af-date label {position: relative; display: flex; align-items: center; justify-content: center; min-height: 38px; gap: 9px; padding: 0 9px; min-width: 0; flex:1; white-space:nowrap; font-weight: 650; font-size: 13px}
 #af-point .af-date label:focus-within {outline: 2px solid var(--af-blue); border-radius: 6px}
 #af-point .af-date input {position: absolute; inset: 0; opacity: 0; display: block; width: 100%; height: 100%; padding: 0; cursor: pointer}
 #af-point .af-date input::-webkit-calendar-picker-indicator {position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer}
-#af-point .af-panel,#af-point .af-surface {border: 1px solid var(--af-line); border-radius: 13px; background: var(--af-panel); box-shadow: 0 2px 3px #1b3d6810}
-#af-point .af-panel {display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 17px 0; margin-bottom: 17px}
+#af-point .af-panel,#af-point .af-surface {border: 1px solid var(--af-line); border-radius: 17px; background: var(--af-panel)}
+#af-point .af-panel {display: grid; grid-template-columns: 1fr 1fr 1fr; padding: 19px 0; margin-bottom: 20px}
 #af-point .af-stat {padding: 0 19px; display: grid; gap: 4px; align-content: start; min-width: 0}
 #af-point .af-stat+.af-stat {border-left: 1px solid var(--af-line)}
-#af-point .af-caption {font-size: 13px; color: var(--af-muted); font-weight: 520}
-#af-point .af-stat b {font-weight: 700; font-size:clamp(18px,2.65cqw,25px); letter-spacing:-.6px; line-height: 1.24}
+#af-point .af-caption {font-size: 13px; color: var(--af-muted); font-weight: 650}
+#af-point .af-stat b {font-weight: 800; font-size:clamp(18px,2.65cqw,27px); letter-spacing:-.85px; line-height: 1.24}
 #af-point .af-stat em {font-style: normal; font-size: 12px; letter-spacing: 0; color: var(--af-muted); font-weight: 530}
 #af-point .af-line {height: 5px; border-radius: 5px; background: var(--af-line); overflow: hidden; width: 100%; max-width: 155px; margin-top: 5px}
 #af-point .af-line div {height: 100%; background: var(--af-good); border-radius: 5px}
@@ -47,9 +42,9 @@
 #af-point .af-red {color: var(--af-red)}
 #af-point .af-surface {min-width:0; margin:0; padding:0; overflow:hidden}
 
-#af-point nav {padding: 0 17px; gap: 22px; border-bottom: 1px solid var(--af-line)}
-#af-point nav button {padding: 13px 0; border: none; border-radius: 0; border-bottom: 3px solid transparent; color: var(--af-muted); background: none; font-size: 14px}
-#af-point nav button[aria-pressed=true] {color: var(--af-blue); border-color: var(--af-blue)}
+#af-point nav {padding:12px 15px; flex-wrap:wrap; gap:5px; border-bottom:1px solid var(--af-line)}
+#af-point nav button {padding:8px 15px; border:none; border-radius:10px; color:var(--af-muted); background:none; font-size:13.5px; font-weight:700}
+#af-point nav button[aria-pressed=true] {color:#1a2917; background:var(--ag-lime)}
 #af-point .af-table {border-collapse:collapse; text-align: right; font-size: 13px; width: 100%}
 #af-point .af-table th,#af-point .af-table td {padding: var(--af-gap) 8px; vertical-align: middle; border-bottom: 1px solid var(--af-line); white-space: nowrap}
 #af-point .af-table th {padding-top: 11px; padding-bottom: 11px; font-size: 12px; font-weight: 600; color: var(--af-muted); background: var(--af-soft)}
@@ -61,7 +56,15 @@
 #af-point .af-name {font-size: 13.5px; font-weight: 640}
 #af-point .af-identity small {display: block; font-size: 11.5px}
 #af-point .af-table .af-action {color: var(--af-blue); border-color: transparent; background: var(--af-bbg); font-size: 12.5px; min-width: 68px}
-#af-point .af-table .af-active {background: var(--af-soft)}
+#af-point .af-table .af-action[aria-expanded=true] {background:var(--ag-ink); color:white}
+#af-point .af-table .af-action:hover {background:#caece5; color:var(--af-blue)}
+#af-point .af-table .af-action[aria-expanded=true]:hover {background:#354544; color:white}
+#af-point .af-table .af-record:hover {background:#fafcfb}
+#af-point .af-table .af-active {background:var(--af-soft)}
+#af-point .af-table tbody:nth-of-type(4n+1) .af-avatar {color:#43377b; background:#e6dfff}
+#af-point .af-table tbody:nth-of-type(4n+2) .af-avatar {color:#284c76; background:#d6e9ff}
+#af-point .af-table tbody:nth-of-type(4n+3) .af-avatar {color:#176548; background:#caf6e0}
+#af-point .af-table tbody:nth-of-type(4n+4) .af-avatar {color:#854c38; background:#ffe6d4}
 #af-point .af-table .af-detail {padding: 0!important; text-align: left; white-space: normal}
 #af-point .af-drawer {padding: 17px; background: var(--af-soft); border-left: 3px solid var(--af-btn)}
 #af-point .af-table td[data-col]::before {display: none; content:attr(data-col); color: var(--af-muted); font-size: 11.5px; font-weight: 460}
@@ -109,9 +112,9 @@
  #af-point .af-stat {padding: 0 12px}
 }
 @container afbox (max-width: 565px) {
- #af-point .af-brand {padding: 11px 13px; gap: 7px}
- #af-point .af-crumb {display: none}
- #af-point .af-main {padding: 14px 10px}
+ #af-point .af-tools {width:100%; gap:7px}
+ #af-point .af-date button {padding:0 7px}
+ #af-point .af-date label {gap:5px; padding:0 4px}
  #af-point .af-top {margin-bottom: 12px; gap: 12px}
  #af-point .af-date {width: 100%; justify-content: space-between}
  #af-point .af-top h1 {font-size: 22px}
@@ -131,10 +134,7 @@
  #af-point .af-primary {width: 100%}
  #af-point .af-pill {white-space: normal; font-size: 11px; padding: 4px}
  #af-point .af-form {grid-template-columns: 1fr}
- #af-point nav {gap: 17px; padding-inline: 13px}
 }
- #af-point nav {display: flex; flex-wrap: wrap; gap: 0 21px}
- #af-point nav button {font-size: 13.5px; display: flex; align-items: center}
  #af-point nav span {font-size: 11px; border-radius: 12px; min-width: 19px; padding: 2px 5px; background: var(--af-abg); color: var(--af-amber)}
  #af-point nav #af-n-alert {color: var(--af-red); background: #ffebee}
  #af-point nav span:empty {display: none}
@@ -179,7 +179,7 @@
    #af-point .af-box .af-desc {flex-basis: 150px}
    #af-point .af-actions {width: 100%}
  }
-#af-point .af-refresh {margin-left:auto; color:var(--af-blue)}
+#af-point .af-refresh {flex:0 0 44px; height:44px; border-radius:11px; color:var(--af-ink)}
 #af-point .af-name {overflow-wrap:anywhere; white-space:normal}
 #af-point .af-table th {text-align:right}
 #af-point .af-table th:first-child {text-align:left}
@@ -187,13 +187,29 @@
 #af-point .af-table .af-record .af-identity {min-width:0; overflow-wrap:anywhere}
 #af-point .af-table td:first-child .af-identity>div {min-width:0; white-space:normal}
 #af-point .af-stat b {overflow-wrap:anywhere}
-#af-point .af-basis {margin-bottom:8px; line-height:1.45}
-#af-point .af-basis small {font-size:13px}
-#af-point .af-logistics {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:0 0 16px}
-#af-point .af-logistics>div {display:grid; gap:3px; align-content:space-between; padding:11px 17px; background:var(--af-panel); border:1px solid var(--af-line); border-radius:12px; box-shadow:0 2px 3px #1b3d6810}
-#af-point .af-logistics span {font-size:13px; color:var(--af-muted); font-weight:520}
-#af-point .af-logistics b {font-size:clamp(21px,2.7cqw,26px); letter-spacing:-.5px; line-height:1.24}
-#af-point .af-logistics>div:first-child b {color:var(--af-blue)}
+#af-point .af-finance-head {display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between; gap:3px 12px; margin:0 0 10px}
+#af-point .af-basis {font-size:16px; font-weight:770; letter-spacing:-.025em; line-height:1.4}
+#af-point .af-basis small {font-size:13px; letter-spacing:0; margin-left:3px}
+#af-point .af-logistics {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(11px,1.5cqw,22px); margin:11px 0 20px}
+#af-point .af-logistics>div {position:relative; display:grid; gap:12px; align-content:space-between; padding:clamp(14px,1.65cqw,24px); border-radius:16px; background:var(--ag-lilac)}
+#af-point .af-logistics span {display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; min-height:26px}
+#af-point .af-logistics span svg {box-sizing:content-box; padding:5px; border-radius:50%; background:#ffffff63}
+#af-point .af-logistics b {font-size:clamp(25px,3.2cqw,36px); font-weight:800; letter-spacing:-.05em; line-height:1.1}
+#af-point .af-logistics>div:nth-child(2) {background:var(--ag-mint)}
+#af-point .af-logistics>div:nth-child(3) {background:var(--ag-sky)}
+#af-point .af-logistics .af-rate {background:var(--ag-teal); color:white}
+#af-point .af-rate>svg {position:absolute; right:8%; bottom:14%; width:24%; max-width:73px}
+@container afbox (max-width:960px) {
+  #af-point .af-rate>svg {width:19%; right:6%}
+  #af-point .af-logistics>div {padding:13px}
+  #af-point .af-logistics span {font-size:12px; gap:5px}
+  #af-point nav button {padding:7px 10px}
+}
+@container afbox (max-width:680px) {
+  #af-point .af-logistics {grid-template-columns:1fr 1fr; margin:9px 0 15px; gap:9px}
+  #af-point .af-logistics>div {gap:6px; border-radius:14px}
+  #af-point .af-finance-head {margin-bottom:7px}
+}
 #af-point .af-note.af-watch[open] {max-height:240px; overflow-y:auto}
 #af-point .af-note.af-watch[open] summary {margin-bottom:8px}
 #af-point .af-note.af-watch[open] div+div {margin-top:5px}
@@ -222,9 +238,10 @@
 #af-point .af-quick-links span {margin-right:auto}
 #af-point .af-quick-links button {min-height:32px; border:0; color:var(--af-blue); padding:4px 0; font-size:12.5px; white-space:normal}
 @container afbox (max-width:565px) {
- #af-point .af-logistics {grid-template-columns:1fr 1fr; gap:6px; margin-bottom:12px}
- #af-point .af-logistics>div {padding:8px 10px}
- #af-point .af-logistics span, #af-point .af-basis small {font-size:12px}
+ #af-point .af-basis {font-size:15px}
+ #af-point .af-basis small {font-size:12px}
+ #af-point .af-logistics>div {padding:11px}
+ #af-point .af-logistics span svg {padding:4px; width:15px; height:15px}
  #af-point .af-choose, #af-point .af-choose label {width:100%}
  #af-point .af-choose select {font-size:16px; width:100%; height:44px}
  #af-point .af-record td[data-col] {min-width:0; overflow-wrap:anywhere}
@@ -236,9 +253,14 @@
  #af-point .af-quick .af-foot strong {margin-left:0}
  #af-point .af-quick .af-foot {justify-content:space-between}
  #af-point .af-quick-links button {min-height:39px}
- #af-point nav {display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:0 5px}
- #af-point nav button {grid-column:span 2}
+ #af-point nav {display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; padding:8px}
+ #af-point nav button {grid-column:span 2; font-size:12.5px; padding:6px 4px}
  #af-point nav button:nth-child(n+4) {grid-column:span 3}
  #af-point .af-box .af-side {min-width:0}
  #af-point .af-table .af-record td:first-child {padding-left:0}
+}
+@container afbox (max-width:332px) {
+ #af-point .af-rate>svg {display:none}
+ #af-point .af-logistics span {font-size:11px}
+ #af-point .af-tools {gap:4px}
 }

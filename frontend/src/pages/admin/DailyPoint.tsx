@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type Re
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
-import { Calendar, ClipboardCheck, RefreshCw } from 'lucide-react'
+import { Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   dailyPointApi, entryLabels, paymentModes,
@@ -21,7 +21,7 @@ type Actions = {
 }
 
 const numbers = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 })
-const fmt = (n: number) => numbers.format(n)
+const fmt = (n: number) => numbers.format(n).replace(/\u202f/g, '\u00a0')
 const money = (n: number) => fmt(n) + ' F'
 const localDate = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Africa/Abidjan', day: 'numeric', month: 'short', year: 'numeric' })
 const fr = (day: string) => localDate.format(new Date(day))
@@ -43,7 +43,7 @@ function Line({ label, children, tone = '' }: { label: ReactNode; children: Reac
 }
 
 function Avatar({ name }: { name: string }) {
-  const initials = name.trim().split(/\s+/).slice(0, 2).map(s => s[0]).join('').toUpperCase()
+  const initials = name.trim().split(/\s+/).filter(s => s !== '-').slice(0, 2).map(s => s[0]).join('').toUpperCase()
   return <span className="af-avatar" aria-hidden="true">{initials}</span>
 }
 
@@ -91,21 +91,24 @@ function TourSummary({ point: p }: { point: Point }) {
     <section aria-label="Indicateurs des tournées">
       <h3 className="af-basis">Tournées du {fr(p.day)} <small>· {legacy ? 'Chiffres archivés à la clôture' : 'Tous types de livraison'}</small></h3>
       <div className="af-logistics">
-        <div><span>Colis remis</span><b>{fmt(given)}</b></div>
-        <div><span>Livrés</span><b className="af-green">{fmt(delivered)}</b></div>
-        <div><span>Restants</span><b className={remaining ? 'af-amber' : ''}>{fmt(remaining)}</b></div>
-        <div><span>Taux de livraison</span>
-          <b className={percent >= 80 ? 'af-green' : percent >= 60 ? 'af-amber' : given ? 'af-red' : ''}>
-            {percent.toFixed(1).replace('.', ',')} %
-          </b>
+        <div><span><Package size={17} />Colis remis</span><b>{fmt(given)}</b></div>
+        <div><span><PackageCheck size={17} />Livrés</span><b>{fmt(delivered)}</b></div>
+        <div><span><Truck size={17} />Restants</span><b>{fmt(remaining)}</b></div>
+        <div className="af-rate"><span>Taux de livraison</span>
+          <b>{percent.toFixed(1).replace('.', ',')} %</b>
+          <svg aria-hidden="true" viewBox="0 0 56 56" fill="none" strokeWidth="6">
+            <circle cx="28" cy="28" r="23" stroke="#ffffff38" />
+            <circle cx="28" cy="28" r="23" stroke="var(--ag-lime)" pathLength="100"
+              strokeDasharray={Math.min(100, percent) + ' 100'} strokeLinecap={percent ? 'round' : 'butt'}
+              transform="rotate(-90 28 28)" />
+          </svg>
         </div>
       </div>
     </section>
-    <h3 className="af-basis">Montants des tournées du {fr(p.day)} · {locals} livraison{locals > 1 ? 's locales' : ' locale'}
-      <small className="block">{p.closure
-        ? 'Le bilan est figé. Les règlements de dettes entrent en caisse le jour de leur réception.'
-        : 'Les versements saisis ici entrent dans la caisse du ' + fr(p.day) + ', même si la livraison a eu lieu plus tard.'}</small>
-    </h3>
+    <div className="af-finance-head">
+      <h3 className="af-basis">Versements <small>· {locals} livraison{locals > 1 ? 's locales' : ' locale'}</small></h3>
+      <small>{p.closure ? 'Bilan figé à la clôture' : 'Caisse du ' + fr(p.day)}</small>
+    </div>
   </>
 }
 
@@ -696,13 +699,8 @@ export default function DailyPoint() {
   const historical = !!point && day < point.trackingFrom
   const busy = saving || isFetching
   return <div id="af-point" lang="fr" ref={root} aria-busy={busy}>
-    <header className="af-brand">
-      <span className="af-logo"><ClipboardCheck size={21} /></span>
-      <strong>AFGestion</strong><span className="af-crumb">/ &nbsp; Comptabilité</span>
-      <button className="af-refresh" disabled={busy} onClick={() => { setWriteError(''); refetch() }}><RefreshCw size={15} className={isFetching ? 'animate-spin' : ''} />Actualiser</button>
-    </header>
     <div className="af-main">
-      <div className="af-top">
+      <header className="af-top">
         <div><h1>Point journalier</h1>
           <div className="af-muted" id="af-description">
             {point && !error && <>
@@ -711,15 +709,19 @@ export default function DailyPoint() {
             </>}
           </div>
         </div>
-        <div className="af-date">
-          <button aria-label="Jour précédent" disabled={saving || day <= '2000-01-01'} onClick={() => go(tab, { day: shift(day, -1) })}>‹</button>
-          <label><Calendar size={16} />{fr(day)}
-            <input type="date" aria-label="Date du point" value={day} min="2000-01-01" max={maxDate} disabled={saving}
-              onChange={e => { if (e.target.value && e.target.validity.valid) go(tab, { day: e.target.value }) }} />
-          </label>
-          <button aria-label="Jour suivant" disabled={saving || day >= maxDate} onClick={() => go(tab, { day: shift(day, 1) })}>›</button>
+        <div className="af-tools">
+          <div className="af-date">
+            <button aria-label="Jour précédent" disabled={saving || day <= '2000-01-01'} onClick={() => go(tab, { day: shift(day, -1) })}><ChevronLeft size={17} /></button>
+            <label><Calendar size={16} />{fr(day)}
+              <input type="date" aria-label="Date du point" value={day} min="2000-01-01" max={maxDate} disabled={saving}
+                onChange={e => { if (e.target.value && e.target.validity.valid) go(tab, { day: e.target.value }) }} />
+            </label>
+            <button aria-label="Jour suivant" disabled={saving || day >= maxDate} onClick={() => go(tab, { day: shift(day, 1) })}><ChevronRight size={17} /></button>
+          </div>
+          <button className="af-refresh" aria-label="Actualiser" title="Actualiser" disabled={busy}
+            onClick={() => { setWriteError(''); refetch() }}><RefreshCw size={17} className={isFetching ? 'animate-spin' : ''} /></button>
         </div>
-      </div>
+      </header>
       {error ? <div className="af-empty" role="alert">
         {messageFor(error, 'Impossible de charger le point journalier.')}
         <button disabled={busy} onClick={() => refetch()}>Réessayer</button>

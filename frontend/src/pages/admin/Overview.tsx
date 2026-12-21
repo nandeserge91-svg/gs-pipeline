@@ -1,315 +1,225 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
-import { 
-  ShoppingCart, 
-  CheckCircle, 
-  XCircle, 
-  TrendingUp,
-  Package,
-  Users as UsersIcon,
-  Calendar,
-  Download,
-  FileText
+import { Link } from 'react-router-dom';
+import {
+  ArrowUpRight, CalendarDays, BarChart3, Download, Headphones,
+  PackageCheck, PackagePlus, ShoppingBag, Truck, UserRoundPlus, Users, Wallet,
 } from 'lucide-react';
 import { statsApi, ordersApi, usersApi } from '@/lib/api';
-import { formatCurrency, getStatusLabel, getStatusColor } from '@/utils/statusHelpers';
+import type { Order, User } from '@/types';
+import { formatCurrency, getStatusLabel } from '@/utils/statusHelpers';
+import './Overview.css';
+
+const periods = [
+  ['today', 'Aujourd’hui'], ['week', 'Depuis 7 j.'], ['month', 'Depuis 1 mois'], ['all', 'Tout'],
+] as const;
+type Period = typeof periods[number][0];
+type Ranking = 'products' | 'cities';
+type RankedItem = { produitNom?: string; clientVille?: string; _count: number };
+
+const roles = [
+  ['APPELANT', 'Appelants', Headphones],
+  ['LIVREUR', 'Livreurs', Truck],
+  ['GESTIONNAIRE', 'Gestionnaires', Users],
+] as const;
+
+const actions = [
+  ['/admin/users', 'Créer un compte', UserRoundPlus],
+  ['/admin/database', 'Exporter les données clients', Download],
+  ['/admin/stats', 'Rapports détaillés', BarChart3],
+] as const;
+
+const number = new Intl.NumberFormat('fr-FR');
+const dates = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Abidjan',
+});
+
+function getDateRange(period: Period) {
+  const end = new Date();
+  const start = new Date(end);
+  switch (period) {
+    case 'today': start.setHours(0, 0, 0, 0); break;
+    case 'week': start.setDate(start.getDate() - 7); break;
+    case 'month': start.setMonth(start.getMonth() - 1); break;
+    case 'all': return {};
+  }
+  return { startDate: start.toISOString().split('T')[0], endDate: end.toISOString().split('T')[0] };
+}
+
+function DeliveryRanking({ products, cities, loading, error }: {
+  products: RankedItem[]; cities: RankedItem[]; loading: boolean; error: boolean;
+}) {
+  const [ranking, setRanking] = useState<Ranking>('products');
+  const items = (ranking === 'products' ? products : cities).slice(0, 5);
+  const maximum = Math.max(1, ...items.map(item => item._count));
+  return (
+    <section className="ag-ov-panel ag-ov-ranking">
+      <header>
+        <h2>Commandes livrées</h2>
+        <div className="ag-ov-tabs" role="group" aria-label="Classer les livraisons par">
+          <button type="button" aria-pressed={ranking === 'products'} onClick={() => setRanking('products')}>Produits</button>
+          <button type="button" aria-pressed={ranking === 'cities'} onClick={() => setRanking('cities')}>Villes</button>
+        </div>
+      </header>
+      {items.length ? (
+        <ol className="ag-ov-bars">
+          {items.map(({ produitNom, clientVille, _count }, index) => {
+            const name = (ranking === 'products' ? produitNom : clientVille) || 'Non renseigné';
+            return (
+              <li key={name + index}>
+                <span title={name}>{name}</span>
+                <div aria-hidden="true"><i style={{ width: (_count / maximum) * 100 + '%' }} /></div>
+                <strong>{number.format(_count)}</strong>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="ag-ov-empty">{loading ? 'Chargement…' : error ? 'Classement indisponible' : 'Aucune livraison sur cette période'}</p>
+      )}
+    </section>
+  );
+}
+
+function RecentOrders({ orders, loading, error }: { orders: Order[]; loading: boolean; error: boolean }) {
+  return (
+    <section className="ag-ov-panel ag-ov-orders">
+      <header>
+        <h2>Commandes récentes</h2>
+        <Link to="/admin/orders">Voir tout <ArrowUpRight size={16} aria-hidden="true" /></Link>
+      </header>
+      {orders.length ? (
+        <table aria-label="Les cinq dernières commandes, toutes périodes confondues">
+          <thead>
+            <tr><th>Client et ville</th><th>Produit et référence</th><th>Montant</th><th>Statut</th></tr>
+          </thead>
+          <tbody>
+            {orders.slice(0, 5).map(order => (
+              <tr key={order.id}>
+                <td><strong>{order.clientNom}</strong><small>{order.clientVille}</small></td>
+                <td>{order.produitNom}<small title={order.orderReference}>{order.orderReference}</small></td>
+                <td><strong>{formatCurrency(order.montant)}</strong></td>
+                <td><span className="ag-ov-status" data-status={order.status}>{getStatusLabel(order.status)}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="ag-ov-empty">{loading ? 'Chargement…' : error ? 'Commandes indisponibles' : 'Aucune commande récente'}</p>
+      )}
+    </section>
+  );
+}
 
 export default function Overview() {
-  const [period, setPeriod] = useState<'today' | 'week' | 'month' | 'all'>('month');
-  const navigate = useNavigate();
-
-  const getDateRange = () => {
-    const end = new Date();
-    const start = new Date();
-    
-    switch (period) {
-      case 'today':
-        start.setHours(0, 0, 0, 0);
-        break;
-      case 'week':
-        start.setDate(start.getDate() - 7);
-        break;
-      case 'month':
-        start.setMonth(start.getMonth() - 1);
-        break;
-      case 'all':
-        return {};
-    }
-    
-    return {
-      startDate: start.toISOString().split('T')[0],
-      endDate: end.toISOString().split('T')[0],
-    };
-  };
-
-  const { data: statsData } = useQuery({
+  const [period, setPeriod] = useState<Period>('month');
+  const range = getDateRange(period);
+  const { data: statsData, isPending, isError } = useQuery({
     queryKey: ['overview-stats', period],
-    queryFn: () => statsApi.getOverview(getDateRange()),
-    staleTime: 2 * 60 * 1000, // ✅ Cache 2 minutes
+    queryFn: () => statsApi.getOverview(range),
+    staleTime: 2 * 60 * 1000,
   });
-
-  const { data: recentOrders } = useQuery({
+  const recent = useQuery({
     queryKey: ['recent-orders'],
     queryFn: () => ordersApi.getAll({ page: 1, limit: 5 }),
-    staleTime: 1 * 60 * 1000, // ✅ Cache 1 minute
+    staleTime: 60 * 1000,
   });
-
-  const { data: usersData } = useQuery({
+  const team = useQuery({
     queryKey: ['users-count'],
     queryFn: () => usersApi.getAll(),
-    staleTime: 5 * 60 * 1000, // ✅ Cache 5 minutes (change rarement)
+    staleTime: 5 * 60 * 1000,
   });
 
   const stats = statsData?.overview;
-
-  const statCards = [
-    {
-      title: 'Commandes totales',
-      value: stats?.totalOrders || 0,
-      icon: ShoppingCart,
-      gradient: 'from-blue-500 to-cyan-500',
-      bgGradient: 'from-blue-50 to-cyan-50',
-      iconBg: 'from-blue-500 to-cyan-600',
-    },
-    {
-      title: 'Commandes livrées',
-      value: stats?.deliveredOrders || 0,
-      icon: CheckCircle,
-      gradient: 'from-green-500 to-emerald-500',
-      bgGradient: 'from-green-50 to-emerald-50',
-      iconBg: 'from-green-500 to-emerald-600',
-    },
-    {
-      title: 'Nouvelles commandes',
-      value: stats?.newOrders || 0,
-      icon: Package,
-      gradient: 'from-amber-500 to-orange-500',
-      bgGradient: 'from-amber-50 to-orange-50',
-      iconBg: 'from-amber-500 to-orange-600',
-    },
-    {
-      title: 'Chiffre d\'affaires',
-      value: formatCurrency(stats?.totalRevenue || 0),
-      icon: TrendingUp,
-      gradient: 'from-purple-500 to-pink-500',
-      bgGradient: 'from-purple-50 to-pink-50',
-      iconBg: 'from-purple-500 to-pink-600',
-    },
-  ];
-
+  const users: User[] | undefined = team.data?.users;
+  const count = (value?: number) => value == null ? '—' : number.format(value);
+  const revenue = stats ? number.format(stats.totalRevenue) : '—';
+  const rate = Number(stats?.conversionRate ?? 0);
+  const metrics = [
+    ['Commandes', stats?.totalOrders, ShoppingBag, 'lilac'],
+    ['Livrées', stats?.deliveredOrders, PackageCheck, 'mint'],
+    ['Nouvelles', stats?.newOrders, PackagePlus, 'sky'],
+  ] as const;
   return (
-    <div className="space-y-8 animate-fade-in">
-      {/* Header avec gradient */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="animate-slide-up">
-          <h1 className="text-3xl sm:text-4xl font-black text-gradient">
-            ⚡ Dashboard Administrateur
-          </h1>
-          <p className="text-sm sm:text-base text-gray-600 mt-2 flex items-center gap-2">
-            <span className="inline-block w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
-            Vue d'ensemble de votre activité en temps réel
+    <div className="ag-overview">
+      <div className="ag-ov-heading">
+        <div>
+          <h1>Vue d’ensemble</h1>
+          <p>
+            <CalendarDays size={15} aria-hidden="true" />
+            {range.startDate && range.endDate
+              ? (range.startDate === range.endDate ? '' : dates.format(new Date(range.startDate)) + ' – ') + dates.format(new Date(range.endDate))
+              : 'Depuis le début de l’activité'}
           </p>
         </div>
-        
-        {/* Filtre de période - Ultra moderne */}
-        <div className="flex items-center gap-1 sm:gap-2 bg-white/80 backdrop-blur-md rounded-2xl shadow-elegant p-1.5 overflow-x-auto border border-gray-200 animate-slide-down">
-          <button
-            onClick={() => setPeriod('today')}
-            className={`px-3 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 whitespace-nowrap transform hover:scale-105 ${
-              period === 'today'
-                ? 'bg-gradient-to-r from-primary-600 to-primary-700 text-white shadow-lg shadow-primary-500/50'
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            📅 Aujourd'hui
-          </button>
-          <button
-            onClick={() => setPeriod('week')}
-            className={`px-3 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 whitespace-nowrap transform hover:scale-105 ${
-              period === 'week'
-                ? 'bg-gradient-to-r from-primary-600 to-primary-700 text-white shadow-lg shadow-primary-500/50'
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            📊 7 jours
-          </button>
-          <button
-            onClick={() => setPeriod('month')}
-            className={`px-3 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 whitespace-nowrap transform hover:scale-105 ${
-              period === 'month'
-                ? 'bg-gradient-to-r from-primary-600 to-primary-700 text-white shadow-lg shadow-primary-500/50'
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            📈 30 jours
-          </button>
-          <button
-            onClick={() => setPeriod('all')}
-            className={`px-3 sm:px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all duration-300 whitespace-nowrap transform hover:scale-105 ${
-              period === 'all'
-                ? 'bg-gradient-to-r from-primary-600 to-primary-700 text-white shadow-lg shadow-primary-500/50'
-                : 'text-gray-600 hover:bg-gray-100'
-            }`}
-          >
-            🌐 Tout
-          </button>
+        <div className="ag-ov-tabs" role="group" aria-label="Période des indicateurs">
+          {periods.map(([key, label]) => (
+            <button key={key} type="button" onClick={() => setPeriod(key)} aria-pressed={period === key}>{label}</button>
+          ))}
         </div>
       </div>
 
-      {/* Cartes statistiques - Design ultra-moderne */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        {statCards.map((stat, index) => {
-          const Icon = stat.icon;
-          return (
-            <div 
-              key={stat.title} 
-              className={`stat-card group bg-gradient-to-br ${stat.bgGradient} border-2 border-white/50 animate-slide-up`}
-              style={{ animationDelay: `${index * 100}ms` }}
-            >
-              <div className="flex items-start justify-between mb-4">
-                <div className="flex-1">
-                  <p className="text-xs font-semibold text-gray-600 uppercase tracking-wide mb-2">
-                    {stat.title}
-                  </p>
-                  <p className={`text-3xl sm:text-4xl font-black bg-gradient-to-r ${stat.gradient} bg-clip-text text-transparent group-hover:scale-110 transition-transform duration-300`}>
-                    {stat.value}
-                  </p>
-                </div>
-                <div className={`bg-gradient-to-br ${stat.iconBg} p-3 rounded-2xl text-white shadow-lg group-hover:shadow-xl group-hover:scale-110 transition-all duration-300 animate-float`}>
-                  <Icon size={28} className="drop-shadow-md" />
-                </div>
-              </div>
-              
-              {/* Barre de progression animée */}
-              <div className="mt-4 pt-4 border-t border-white/40">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-gray-600 font-medium">Performance</span>
-                  <span className={`font-bold bg-gradient-to-r ${stat.gradient} bg-clip-text text-transparent`}>
-                    ↗ +{Math.floor(Math.random() * 30 + 10)}%
-                  </span>
-                </div>
-                <div className="mt-2 h-2 bg-white/60 rounded-full overflow-hidden">
-                  <div 
-                    className={`h-full bg-gradient-to-r ${stat.iconBg} rounded-full animate-shimmer`}
-                    style={{ width: `${Math.floor(Math.random() * 40 + 60)}%` }}
-                  />
-                </div>
-              </div>
+      {isError && <p role="alert">Les statistiques de cette période sont indisponibles.</p>}
+      <div className="ag-ov-grid">
+        <div className="ag-ov-metrics" aria-busy={isPending}>
+          {metrics.map(([label, value, Icon, color]) => (
+            <div key={label} className="ag-ov-tile" style={{ backgroundColor: 'var(--ag-' + color + ')' }}>
+              <h2><span><Icon size={19} aria-hidden="true" /></span>{label}</h2>
+              <strong>{count(value)}</strong>
             </div>
-          );
-        })}
-      </div>
-
-      {/* Taux de conversion - Design moderne */}
-      {stats && (
-        <div className="card-glass animate-slide-up overflow-hidden">
-          <div className="flex items-center justify-between mb-6">
-            <h3 className="text-2xl font-black text-gradient flex items-center gap-2">
-              <span className="text-2xl">🎯</span>
-              Performance Globale
-            </h3>
-            <span className="px-4 py-2 bg-gradient-to-r from-success-500 to-emerald-500 text-white rounded-full text-sm font-bold shadow-lg">
-              ✨ En direct
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div className="text-center p-6 bg-gradient-to-br from-green-50 to-emerald-50 rounded-2xl border-2 border-green-200/50 shadow-md hover:shadow-xl transition-all duration-300 transform hover:scale-105">
-              <div className="inline-flex p-3 bg-gradient-to-br from-success-500 to-emerald-600 rounded-2xl mb-3 shadow-lg">
-                <CheckCircle className="text-white" size={28} />
-              </div>
-              <p className="text-sm text-gray-600 font-semibold mb-2">Taux de Conversion</p>
-              <p className="text-3xl font-bold text-green-600 mt-2">{stats.conversionRate}%</p>
-            </div>
-            <div className="text-center p-4 bg-blue-50 rounded-lg">
-              <p className="text-sm text-gray-600">Commandes validées</p>
-              <p className="text-3xl font-bold text-blue-600 mt-2">{stats.validatedOrders}</p>
-            </div>
-            <div className="text-center p-4 bg-red-50 rounded-lg">
-              <p className="text-sm text-gray-600">Commandes annulées</p>
-              <p className="text-3xl font-bold text-red-600 mt-2">{stats.cancelledOrders}</p>
-            </div>
-          </div>
+          ))}
         </div>
-      )}
+        <div className="ag-ov-tile ag-ov-revenue">
+          <svg className="ag-ov-waves" aria-hidden="true" viewBox="0 0 170 170" fill="none">
+            {Array.from({ length: 18 }, (_, i) => (
+              <path key={i} d="M 8 182 C 26 103, 115 162, 116 76 S 171 13, 196 -12" transform={'translate(' + (i * 4) + ' ' + (i * 2) + ')'} />
+            ))}
+          </svg>
+          <h2><span><Wallet size={19} aria-hidden="true" /></span>Chiffre d’affaires</h2>
+          <strong className={revenue.length > 11 ? 'ag-ov-large' : undefined}>
+            {revenue} {stats && <small>FCFA</small>}
+          </strong>
+        </div>
 
-      {/* Commandes récentes */}
-      <div className="card">
-        <h3 className="text-lg font-semibold mb-4">Commandes récentes</h3>
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead>
-              <tr className="border-b border-gray-200">
-                <th className="text-left py-3 px-4 text-sm font-medium text-gray-600">Référence</th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-gray-600">Client</th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-gray-600">Ville</th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-gray-600">Produit</th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-gray-600">Montant</th>
-                <th className="text-left py-3 px-4 text-sm font-medium text-gray-600">Statut</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recentOrders?.orders?.slice(0, 5).map((order: any) => (
-                <tr key={order.id} className="border-b border-gray-100 hover:bg-gray-50">
-                  <td className="py-3 px-4 text-sm">{order.orderReference}</td>
-                  <td className="py-3 px-4 text-sm">{order.clientNom}</td>
-                  <td className="py-3 px-4 text-sm">{order.clientVille}</td>
-                  <td className="py-3 px-4 text-sm">{order.produitNom}</td>
-                  <td className="py-3 px-4 text-sm font-medium">{formatCurrency(order.montant)}</td>
-                  <td className="py-3 px-4 text-sm">
-                    <span className={`badge ${order.status === 'LIVREE' ? 'bg-green-100 text-green-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                      {order.status}
-                    </span>
-                  </td>
-                </tr>
+        <DeliveryRanking products={statsData?.topProducts ?? []} cities={statsData?.topCities ?? []} loading={isPending} error={isError} />
+        <section className="ag-ov-panel ag-ov-conversion">
+          <h2>Taux de conversion</h2>
+          <div className="ag-ov-gauge">
+            <svg viewBox="0 0 200 105" fill="none" aria-hidden="true">
+              <path d="M 10 95 A 90 85 0 0 1 190 95" stroke="#edf1f1" />
+              {rate > 0 && <path d="M 10 95 A 90 85 0 0 1 190 95" stroke="var(--ag-teal)" pathLength="100" strokeDasharray={rate + ' 100'} />}
+            </svg>
+            <strong>{stats ? number.format(rate) + ' %' : '—'}</strong>
+            <span>Livrées sur le total</span>
+          </div>
+          <dl>
+            <div><dt>Validées</dt><dd>{count(stats?.validatedOrders)}</dd></div>
+            <div><dt>Annulées ou refusées</dt><dd>{count(stats?.cancelledOrders)}</dd></div>
+          </dl>
+        </section>
+
+        <RecentOrders orders={recent.data?.orders ?? []} loading={recent.isPending} error={recent.isError} />
+        <div className="ag-ov-extras">
+          <section className="ag-ov-panel">
+            <h2>Équipe active</h2>
+            <dl>
+              {roles.map(([key, label, Icon]) => (
+                <div key={key}>
+                  <dt><Icon size={17} aria-hidden="true" />{label}</dt>
+                  <dd>{count(users?.filter(user => user.role === key && user.actif).length)}</dd>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Utilisateurs actifs */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="card">
-          <h3 className="text-lg font-semibold mb-4">Utilisateurs par rôle</h3>
-          <div className="space-y-3">
-            {['APPELANT', 'LIVREUR', 'GESTIONNAIRE'].map(role => {
-              const count = usersData?.users?.filter((u: any) => u.role === role && u.actif).length || 0;
-              return (
-                <div key={role} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-                  <span className="text-sm font-medium text-gray-700">{role}</span>
-                  <span className="text-lg font-bold text-primary-600">{count}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="card">
-          <h3 className="text-lg font-semibold mb-4">Actions rapides</h3>
-          <div className="space-y-3">
-            <button 
-              onClick={() => navigate('/admin/users')}
-              className="w-full btn btn-primary flex items-center justify-center gap-2"
-            >
-              <UsersIcon size={20} />
-              Créer un nouveau compte
-            </button>
-            <button 
-              onClick={() => navigate('/admin/orders')}
-              className="w-full btn btn-secondary flex items-center justify-center gap-2"
-            >
-              <Download size={20} />
-              Exporter les données
-            </button>
-            <button 
-              onClick={() => navigate('/admin/stats')}
-              className="w-full btn btn-secondary flex items-center justify-center gap-2"
-            >
-              <FileText size={20} />
-              Voir les rapports détaillés
-            </button>
-          </div>
+            </dl>
+            {team.isError && <p role="alert">Effectif indisponible</p>}
+          </section>
+          <nav className="ag-ov-panel" aria-label="Actions rapides">
+            <h2>Actions rapides</h2>
+            {actions.map(([to, label, Icon]) => (
+              <Link key={to} to={to}>
+                <Icon size={17} aria-hidden="true" />{label}<ArrowUpRight size={15} aria-hidden="true" />
+              </Link>
+            ))}
+          </nav>
         </div>
       </div>
     </div>

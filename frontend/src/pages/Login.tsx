@@ -27,17 +27,19 @@ export default function Login() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary-50 to-primary-100 flex items-center justify-center p-4">
-      <div className="max-w-md w-full">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 bg-primary-600 text-white rounded-full mb-4">
-            <LogIn size={32} />
-          </div>
-          <h1 className="text-3xl font-bold text-gray-900 mb-2">AFGestion</h1>
-          <p className="text-gray-600">Back-office de gestion des commandes</p>
+    <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="max-w-md w-full rounded-3xl bg-white border border-[#e0e8e6] overflow-hidden shadow-sm">
+        <div className="relative overflow-hidden bg-primary-700 text-white px-6 py-7 sm:px-9 sm:py-9">
+          <div aria-hidden="true" className="absolute -right-20 -top-20 h-52 w-52 rounded-full border-[28px] border-[#ccf665]"></div>
+          <div aria-hidden="true" className="absolute right-6 -bottom-7 h-16 w-16 rounded-full bg-[#d9d1ff]"></div>
+          <h1 className="flex items-center gap-3 text-2xl font-extrabold tracking-tight">
+            <img src="/af-mark.svg" width="38" height="38" alt="" />AFGestion
+          </h1>
+          <p className="mt-5 text-sm font-medium text-primary-50">Gestion des commandes et livraisons</p>
         </div>
 
-        <div className="card">
+        <div className="p-6 sm:p-9">
+          <h2 className="text-xl font-extrabold mb-6">Connexion</h2>
           <form onSubmit={handleSubmit} className="space-y-6">
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-2">
@@ -45,6 +47,7 @@ export default function Login() {
               </label>
               <input
                 id="email"
+                autoComplete="username"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -61,6 +64,7 @@ export default function Login() {
               </label>
               <input
                 id="password"
+                autoComplete="current-password"
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}

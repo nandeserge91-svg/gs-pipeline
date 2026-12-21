@@ -3,172 +3,88 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --ag-bg: #f3f6f6;
+    --ag-ink: #182423;
+    --ag-muted: #596967;
+    --ag-line: #e0e8e6;
+    --ag-teal: #087876;
+    --ag-lime: #ccf665;
+    --ag-lilac: #d9d1ff;
+    --ag-sky: #bad8ff;
+    --ag-mint: #a6e9cb;
+  }
   body {
-    @apply bg-gradient-to-br from-gray-50 via-blue-50 to-purple-50 text-gray-900;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-      'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-      sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    min-height: 100vh;
+    background:var(--ag-bg);
+    color:var(--ag-ink);
+    font-family:'Manrope Variable', 'Segoe UI', system-ui, sans-serif;
+    font-weight:500;
+    -webkit-font-smoothing:antialiased;
+    -moz-osx-font-smoothing:grayscale;
+    min-height:100vh;
   }
-
-  * {
-    @apply transition-colors duration-200;
-  }
+  h1, h2, h3 {letter-spacing:-.027em; line-height:1.25}
+  h1 {font-weight:800; font-size:clamp(24px, 2.3vw, 32px)}
+  a, button, input, select, textarea {transition:color .15s, background-color .15s, border-color .15s, box-shadow .15s}
+  input[type=checkbox], input[type=radio] {accent-color:var(--ag-teal)}
+  :focus-visible {outline:3px solid #087876; outline-offset:2px}
+  ::selection {background:#e1fc9e; color:var(--ag-ink)}
+  table {font-variant-numeric:tabular-nums}
 }
 
 @layer components {
-  /* ==================== BOUTONS ULTRA-MODERNES ==================== */
   .btn {
-    @apply px-3 py-2 sm:px-4 sm:py-2 rounded-xl font-medium transition-all duration-300 text-sm sm:text-base;
-    @apply transform hover:scale-105 active:scale-95;
-    @apply shadow-md hover:shadow-xl;
+    @apply rounded-xl px-4 py-2 text-sm font-bold;
+    min-height:40px;
   }
-  
-  .btn-primary {
-    @apply bg-gradient-to-r from-primary-600 to-primary-700 text-white;
-    @apply hover:from-primary-700 hover:to-primary-800;
-    @apply disabled:from-gray-300 disabled:to-gray-400 disabled:cursor-not-allowed disabled:transform-none;
-    @apply shadow-primary-500/50 hover:shadow-primary-600/50;
-  }
-  
-  .btn-secondary {
-    @apply bg-white text-gray-700 border-2 border-gray-200;
-    @apply hover:border-gray-300 hover:bg-gray-50;
-    @apply shadow-sm hover:shadow-md;
-  }
-  
-  .btn-danger {
-    @apply bg-gradient-to-r from-danger-500 to-danger-600 text-white;
-    @apply hover:from-danger-600 hover:to-danger-700;
-    @apply shadow-danger-500/50 hover:shadow-danger-600/50;
-  }
-  
-  .btn-success {
-    @apply bg-gradient-to-r from-success-500 to-success-600 text-white;
-    @apply hover:from-success-600 hover:to-success-700;
-    @apply shadow-success-500/50 hover:shadow-success-600/50;
-  }
-
-  .btn-warning {
-    @apply bg-gradient-to-r from-warning-500 to-warning-600 text-white;
-    @apply hover:from-warning-600 hover:to-warning-700;
-    @apply shadow-warning-500/50 hover:shadow-warning-600/50;
-  }
-
-  .btn-accent {
-    @apply bg-gradient-to-r from-accent-500 to-accent-600 text-white;
-    @apply hover:from-accent-600 hover:to-accent-700;
-    @apply shadow-accent-500/50 hover:shadow-accent-600/50;
-  }
-  
-  /* ==================== INPUTS MODERNES ==================== */
+  .btn-primary {background:var(--ag-teal); color:#fff}
+  .btn-primary:hover:enabled {background:#065e5d}
+  .btn-secondary {background:white; border:1px solid #d6dfdd; color:var(--ag-ink)}
+  .btn-secondary:hover:enabled {background:#eff6f4}
+  .btn-danger {@apply bg-danger-600 text-white hover:bg-danger-700}
+  .btn-success {@apply bg-emerald-700 text-white hover:bg-emerald-800}
+  .btn-warning {@apply bg-amber-200 text-amber-950 hover:bg-amber-300}
+  .btn-accent {background:var(--ag-lime); color:var(--ag-ink)}
+  .btn-accent:hover:enabled {background:#b8ea43}
+  .btn:disabled {opacity:.54; cursor:not-allowed}
   .input {
-    @apply w-full px-3 py-2 sm:px-4 sm:py-3 border-2 border-gray-200 rounded-xl;
-    @apply focus:ring-2 focus:ring-primary-500/50 focus:border-primary-500;
-    @apply bg-white/80 backdrop-blur-sm;
-    @apply outline-none text-sm sm:text-base;
-    @apply transition-all duration-300;
-    @apply hover:border-gray-300;
+    @apply w-full rounded-xl border bg-white px-3 py-2 text-base sm:text-sm;
+    min-height:42px;
+    border-color:#d8e2e0;
+    color:var(--ag-ink);
+    font-weight:500;
   }
+  .input:hover {border-color:#b9c9c6}
+  .input:focus {outline:none; border-color:var(--ag-teal); box-shadow:0 0 0 3px #0878761a}
+  .input:disabled {background:#f4f6f6; color:var(--ag-muted)}
+  .input::placeholder {color:#778380}
 
-  .input:focus {
-    @apply shadow-lg shadow-primary-500/20;
+  .card, .card-glass, .stat-card {
+    @apply rounded-2xl border bg-white p-4 sm:p-6;
+    border-color:var(--ag-line);
+    box-shadow:0 2px 5px #16373103;
   }
-  
-  /* ==================== CARDS GLASS-MORPHISM ==================== */
-  .card {
-    @apply bg-white/80 backdrop-blur-md rounded-2xl shadow-elegant p-4 sm:p-6;
-    @apply border border-white/20;
-    @apply transition-all duration-300;
-    @apply hover:shadow-elegant-lg hover:scale-[1.02];
+  .card-gradient, .stat-card-gradient {
+    @apply rounded-2xl p-4 text-white sm:p-6;
+    background:var(--ag-teal);
   }
+  .badge {@apply rounded-full px-2.5 py-1 text-xs font-semibold}
+  .badge-gradient {background:var(--ag-teal); color:white}
+  .badge-glow {box-shadow:0 0 0 2px #08787618}
 
-  .card-glass {
-    @apply bg-white/60 backdrop-blur-lg rounded-2xl shadow-glass p-4 sm:p-6;
-    @apply border border-white/40;
-    @apply transition-all duration-300;
-  }
-
-  .card-gradient {
-    @apply bg-gradient-to-br from-primary-500 to-purple-600 text-white;
-    @apply rounded-2xl shadow-elegant p-4 sm:p-6;
-    @apply transition-all duration-300;
-    @apply hover:shadow-elegant-lg hover:scale-[1.02];
-  }
-  
-  /* ==================== BADGES MODERNES ==================== */
-  .badge {
-    @apply px-2 py-1 sm:px-3 sm:py-1 rounded-full text-xs font-semibold;
-    @apply shadow-sm;
-    @apply transition-all duration-200;
-    @apply hover:scale-105;
-  }
-
-  .badge-gradient {
-    @apply bg-gradient-to-r from-primary-500 to-purple-500 text-white;
-    @apply shadow-md;
-  }
-
-  .badge-glow {
-    @apply shadow-glow;
-}
-
-  /* ==================== MODALS ÉLÉGANTS ==================== */
   .modal-overlay {
-    @apply fixed inset-0 bg-gray-900/60 backdrop-blur-sm;
-    @apply flex items-center justify-center p-4 z-50;
-    @apply animate-fade-in;
+    @apply fixed inset-0 z-50 flex items-center justify-center backdrop-blur-sm animate-fade-in;
+    background:#11282466;
   }
-
   .modal-content {
-    @apply bg-white rounded-2xl shadow-elegant-lg;
-    @apply animate-scale-in;
-    @apply max-h-[90vh] overflow-y-auto;
+    @apply rounded-2xl bg-white shadow-xl animate-scale-in max-h-[90vh] overflow-y-auto;
   }
-
-  /* ==================== STATS CARDS ==================== */
-  .stat-card {
-    @apply bg-gradient-to-br from-white to-gray-50;
-    @apply rounded-2xl shadow-elegant p-6;
-    @apply border border-gray-100;
-    @apply transition-all duration-300;
-    @apply hover:shadow-elegant-lg hover:scale-105;
-    @apply cursor-pointer;
-  }
-
-  .stat-card-gradient {
-    @apply bg-gradient-to-br rounded-2xl shadow-elegant p-6;
-    @apply text-white;
-    @apply transition-all duration-300;
-    @apply hover:shadow-elegant-lg hover:scale-105;
-    @apply cursor-pointer;
-  }
-
-  /* ==================== TABLES MODERNES ==================== */
-  .table-modern {
-    @apply w-full rounded-xl overflow-hidden;
-    @apply shadow-md;
-  }
-
-  .table-modern thead {
-    @apply bg-gradient-to-r from-gray-50 to-gray-100;
-  }
-
-  .table-modern th {
-    @apply px-4 py-3 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider;
-  }
-
-  .table-modern td {
-    @apply px-4 py-3 text-sm;
-  }
-
-  .table-modern tbody tr {
-    @apply bg-white border-b border-gray-100;
-    @apply transition-all duration-200;
-    @apply hover:bg-blue-50/50;
-  }
+  .table-modern {@apply w-full overflow-hidden rounded-xl}
+  .table-modern thead {background:#f7f9f9}
+  .table-modern th {@apply px-4 py-3 text-left text-xs font-semibold; color:var(--ag-muted)}
+  .table-modern td {@apply px-4 py-3 text-sm}
+  .table-modern tbody tr {@apply border-b border-gray-100 bg-white}
+  .table-modern tbody tr:hover {background:#f7fbfa}
 
   /* ==================== LOADING SHIMMER ==================== */
   .shimmer {
@@ -211,25 +127,15 @@
     @apply mx-4 sm:mx-auto max-w-full sm:max-w-lg md:max-w-xl lg:max-w-2xl;
   }
 
-  .text-gradient {
-    @apply bg-clip-text text-transparent;
-    @apply bg-gradient-to-r from-primary-600 to-purple-600;
-  }
-
-  .text-gradient-success {
-    @apply bg-clip-text text-transparent;
-    @apply bg-gradient-to-r from-success-500 to-emerald-500;
-  }
+  .text-gradient {color:var(--ag-ink)}
+  .text-gradient-success {color:var(--ag-teal)}
 
   .hover-lift {
     @apply transition-transform duration-300;
     @apply hover:-translate-y-1;
   }
 
-  .glass-effect {
-    @apply bg-white/60 backdrop-blur-lg;
-    @apply border border-white/40;
-  }
+  .glass-effect {background:white; border:1px solid var(--ag-line)}
 
   /* Scrollbar personnalisé */
   .custom-scrollbar::-webkit-scrollbar {
@@ -245,5 +151,21 @@
     @apply bg-gray-400 rounded-full;
     @apply hover:bg-gray-500;
   }
+}
+
+/* Les statistiques des différents espaces utilisent la même palette. */
+.ag-content .stat-card {
+  background-image:none;
+  border:0;
+  box-shadow:none;
+}
+.ag-content .stat-card:nth-child(4n + 1) {background-color:var(--ag-lilac)}
+.ag-content .stat-card:nth-child(4n + 2) {background-color:var(--ag-sky)}
+.ag-content .stat-card:nth-child(4n + 3) {background-color:var(--ag-mint)}
+.ag-content .stat-card:nth-child(4n + 4) {background-color:#ffdfb8}
+.ag-content .stat-card .text-gray-500 {color:#42514f}
+.ag-content .stat-card .animate-float {animation:none; box-shadow:none; background:var(--ag-ink)}
+@media (prefers-reduced-motion: reduce) {
+  .ag-content :is(.animate-fade-in, .animate-slide-up, .animate-scale-in, .animate-float) {animation:none}
 }
 
