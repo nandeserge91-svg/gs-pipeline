@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
 const testUrl = process.env.DAILY_POINT_TEST_DATABASE_URL;
+const previousDay = '2026-12-20';
 const day = '2026-12-21';
 
 function checkDatabase() {
@@ -63,15 +64,19 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
       await db.$disconnect();
     }
   });
+  // Les deux tests du journal utilisent la caisse du 20 dans meta_test.
+  // Le verrou de test est libéré par $disconnect après le nettoyage.
+  await db.$executeRaw`SELECT pg_advisory_lock(210612, 99)`;
   const { default: router } = await import('../routes/daily-point.routes.js');
+  const callerDays = { in: [previousDay, day] };
   assert.deepEqual(await Promise.all([
-    db.dailyCallerTotal.count({ where: { day } }),
-    db.dailyClosure.count({ where: { day } }),
+    db.dailyCallerTotal.count({ where: { day: callerDays } }),
+    db.dailyClosure.count({ where: { day: callerDays } }),
     db.dailyEntry.count({ where: { OR: [{ day }, { booked: day }] } }),
     db.deliveryList.count({ where: { date: {
       gte: new Date(day + 'T00:00:00Z'), lt: new Date('2026-12-22T00:00:00Z')
     } } })
-  ]), [0, 0, 0, 0], 'La journée de test doit être libre.');
+  ]), [0, 0, 0, 0], 'Les feuilles appelants des 20 et 21 et la caisse du 21 doivent être libres.');
 
   async function account(role, prenom, actif = true) {
     const { id } = await db.user.create({
@@ -120,6 +125,10 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const close = (revision, verified, status) => request(admin, 'POST', '/close', { day, revision, verified }, status);
   const setActive = (user, actif) => db.user.update({ where: { id: user.id }, data: { actif } });
   const row = (data, user) => data.callers.find(c => c.id === user.id);
+  function balance(caller, opening, due, remaining) {
+    const days = opening ? [{ day: previousDay, amount: opening }] : [];
+    assert.deepEqual([caller.carryIn, caller.carryDays, caller.due, caller.remaining], [opening, days, due, remaining]);
+  }
 
   for (const user of [null, stock, first, driver, manager]) {
     const denied = user ? 403 : 401;
@@ -183,6 +192,8 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
     event(at('09:00:00'), 'EXPRESS', 'EXPRESS assignée au livreur fictif.', first, 'EXPRESS'),
     event(at('10:00:00'), 'EXPRESS_LIVRE', 'Paiement final: 9200 FCFA via Wave | Total payé: 10000 FCFA', manager, 'EXPRESS_ARRIVE')
   ], { deliveryType: 'EXPRESS', status: 'EXPRESS_LIVRE', montant: 10000, montantPaye: 10000, quantite: 1 });
+  await parcel([paid(new Date('2026-12-19T23:59:59.999Z'))]);
+  await parcel([paid(new Date('2026-12-20T00:00:00Z'), first)]);
   await parcel([paid(new Date('2026-12-20T23:59:59.999Z')), paid(at('01:00:00'))]);
   await parcel([paid(at('12:00:00'), manager)]);
   await parcel([event(at('13:00:00'), 'EXPEDITION', 'EXPÉDITION - Paiement total: 15000 FCFA à vérifier')]);
@@ -206,6 +217,35 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   assert.deepEqual(indicative.callers, overview.callers);
   assert.deepEqual([indicative.revision, indicative.net, indicative.cash], [manual.revision, manual.net, manual.cash]);
 
+  // Le 20 ouvre à zéro, sans impayé du 19. Le versement du 21 réduit le
+  // restant de son auteur sans effacer le détail du report à l'ouverture.
+  const saturday = row(await sheet(manager, 200, '2026-12-19'), second);
+  assert.equal(saturday.payments.total, 15000);
+  assert.equal(saturday.carryIn, undefined);
+  const previous = await sheet(manager, 200, previousDay);
+  for (const user of [first, second]) balance(row(previous, user), 0, 15000, 15000);
+  balance(row(overview, first), 15000, 15000, 15000 - current.amount);
+  balance(row(overview, second), 15000, 30800, 25800);
+
+  // Un trop-perçu du 20 ne crée aucun crédit le 21. La dernière correction
+  // remplace le versement et ne modifie que le report de cet appelant.
+  const settle = (amount, previousId = null) => record(other, entry({
+    day: previousDay, callerId: second.id, amount, previousId
+  }));
+  const excess = await settle(18000);
+  balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 0);
+  balance(row(await sheet(manager), second), 0, 15800, 10800);
+  const partial = await settle(7000, excess.id);
+  await record(other, entry({
+    callerId: second.id, previousId: row(overview, second).history[0].id, expectedCarryIn: 0
+  }), 409);
+  balance(row(await sheet(manager, 200, previousDay), second), 0, 15000, 8000);
+  const revised = await point();
+  assert.deepEqual(revised.callers, (await sheet(manager)).callers);
+  assert.deepEqual(row(revised, first), row(overview, first));
+  balance(row(revised, second), 8000, 23800, 18800);
+  assert.deepEqual([revised.callerTotal, revised.net, revised.cash], [manual.callerTotal, manual.net, manual.cash]);
+
   await setActive(first, false);
   const disabled = row(await sheet(manager), first);
   assert.equal(disabled.active, false);
@@ -227,9 +267,13 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const net = total + 3500;
   assert.deepEqual([final.callerTotal, final.cash.length, final.totalIn, final.net], [total, 1, net, net]);
   await close(final.revision, net);
+  // Le 20 reste modifiable, mais sa correction ne réécrit pas le point figé du 21.
+  await settle(15000, partial.id);
+  balance(row(await sheet(other, 200, previousDay), second), 0, 15000, 0);
   await parcel([paid(at('16:00:00'))]);
   const closed = await sheet(other);
   assert.equal(closed.closed, true);
+  balance(row(closed, second), 8000, 23800, 18800);
   assert.deepEqual(row(closed, second).payments, payments);
   assert.deepEqual(closed.callers, final.callers);
   assert.deepEqual((await point()).callers, final.callers);
@@ -240,6 +284,16 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   assert.deepEqual((await sheet(other)).callers, closed.callers);
   assert.equal((await point()).net, net);
 
+  // L'archive du 21 contient déjà un report du 20. Le 22, ne reprendre
+  // du 21 que ses paiements et sa recette, sans le colis ajouté après clôture.
+  const { readCallerSheet } = await import('../services/daily-point.service.js');
+  const next = await db.$transaction(tx => readCallerSheet(tx, '2026-12-22', '2026-12-22'));
+  const carryOnly = row(next, second);
+  assert.equal(carryOnly.active, false);
+  assert.deepEqual(carryOnly.carryDays, [{ day, amount: 10800 }]);
+  assert.deepEqual([carryOnly.carryIn, carryOnly.due, carryOnly.remaining, carryOnly.amount, carryOnly.payments.total],
+    [10800, 10800, 10800, 0, 0]);
+
   // Simuler une archive sans appelants en remplaçant uniquement notre instantané fictif.
   const legacy = await db.dailyClosure.updateMany({ where: { day, actorId: admin.id }, data: {
     verified: 7000n, note: '',
@@ -249,5 +303,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const old = await point();
   assert.deepEqual([old.callers, old.callerTotal, old.net], [[], 0, 7000]);
   assert.deepEqual((await sheet(other)).callers, []);
+  const afterLegacy = await db.$transaction(tx => readCallerSheet(tx, '2026-12-22', '2026-12-22'));
+  assert.equal(row(afterLegacy, second), undefined);
   await record(admin, entry(), 409);
 });

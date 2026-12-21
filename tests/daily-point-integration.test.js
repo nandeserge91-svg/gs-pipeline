@@ -85,6 +85,9 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     }
   });
 
+  // Les deux tests du journal utilisent la caisse du 20 dans meta_test.
+  // Le verrou de test est libéré par $disconnect après le nettoyage.
+  await db.$executeRaw`SELECT pg_advisory_lock(210612, 99)`;
   const { default: router } = await import('../routes/daily-point.routes.js');
   const dates = { in: [day, nextDay] };
   const range = { gte: start, lt: end };

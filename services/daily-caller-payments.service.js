@@ -1,4 +1,4 @@
-import { startOfAppDay, startOfNextAppDay } from '../utils/appDayBounds.js';
+import { formatYmdInAppTz, startOfAppDay, startOfNextAppDay } from '../utils/appDayBounds.js';
 
 // Les routes d'encaissement consignent le montant réel avant que le retrait
 // Express ne modifie montantPaye. Une assignation peut aussi porter le statut
@@ -32,12 +32,20 @@ function firstPayment(history) {
   }
 }
 
-export async function paymentsByCaller(tx, day) {
-  const period = { gte: startOfAppDay(day), lt: startOfNextAppDay(day) };
-  // Une commande vaut un colis. Rechercher les candidats du jour, puis leur
-  // premier encaissement toutes dates confondues, y compris la veille.
+export async function paymentsByCaller(tx, day, from = day, closedDays = new Set()) {
+  // Une seule recherche pour les périodes encore ouvertes. Les montants des
+  // jours clôturés viennent uniquement de leur instantané.
+  const periods = [];
+  let start = startOfAppDay(from);
+  for (const closed of [...closedDays].sort()) {
+    const end = startOfAppDay(closed);
+    if (start < end) periods.push({ createdAt: { gte: start, lt: end } });
+    start = startOfNextAppDay(closed);
+  }
+  periods.push({ createdAt: { gte: start, lt: startOfNextAppDay(day) } });
+  // Un colis ne compte qu'à son premier encaissement, toutes dates confondues.
   const orders = await tx.order.findMany({
-    where: { statusHistory: { some: { ...paymentFilter, createdAt: period } } },
+    where: { statusHistory: { some: { AND: [paymentFilter, { OR: periods }] } } },
     select: {
       orderReference: true,
       statusHistory: {
@@ -49,10 +57,17 @@ export async function paymentsByCaller(tx, day) {
     orderBy: { id: 'asc' },
   });
   const result = new Map();
+  const past = [];
   for (const order of orders) {
     const event = firstPayment(order.statusHistory);
-    if (!event || event.createdAt < period.gte || event.createdAt >= period.lt) continue;
+    if (!event) continue;
+    const date = formatYmdInAppTz(event.createdAt);
+    if (date < from || date > day || closedDays.has(date)) continue;
     const { amount } = event;
+    if (date < day) {
+      past.push({ day: date, callerId: event.changedBy, billed: amount });
+      continue;
+    }
     // L'auteur du paiement peut différer de l'appelant actuellement affecté.
     if (!result.has(event.changedBy)) result.set(event.changedBy, emptyPayments());
     const payments = result.get(event.changedBy);
@@ -65,5 +80,5 @@ export async function paymentsByCaller(tx, day) {
     });
   }
   for (const entry of result.values()) entry.items.sort((a, b) => a.at.localeCompare(b.at));
-  return result;
+  return { payments: result, past };
 }

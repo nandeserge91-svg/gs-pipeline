@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { History } from 'lucide-react'
+import { ChevronDown, History } from 'lucide-react'
 import { dailyPointApi, type DailyCaller } from './dailyPointApi'
 import './DailyCallers.css'
 
@@ -30,6 +30,31 @@ function Difference({ value }: { value: number }) {
   return <span className={`af-pill ${tone}`}>
     {value === 0 ? 'Conforme' : (value > 0 ? '+' : '−') + money(Math.abs(value))}
   </span>
+}
+
+function CarryDetails({ caller }: { caller: DailyCaller }) {
+  return <section className="af-caller-carry">
+    <h3>Report de {caller.name} · {caller.carryDays?.length} jour{caller.carryDays?.length !== 1 && 's'}</h3>
+    <ol>
+      {caller.carryDays?.map(item => <li key={item.day}>
+        <time dateTime={item.day}>{date.format(new Date(item.day))}</time>
+        <strong>{money(item.amount)}</strong>
+      </li>)}
+    </ol>
+  </section>
+}
+
+function Balance({ caller }: { caller: DailyCaller }) {
+  const { due, remaining, payments, history, amount } = caller
+  const recorded = history.length > 0
+  // Les anciennes clôtures ne permettent de comparer que les montants du jour.
+  if (due == null) return payments && recorded ? <Difference value={amount - payments.total} /> : <>—</>
+  const received = recorded ? amount : 0
+  const left = remaining ?? Math.max(0, due - received)
+  return <>
+    <b className={left > 0 ? 'af-amber' : recorded ? 'af-green' : 'af-muted'}>{money(left)}</b>
+    {received > due && <small className="af-caller-surplus">Surplus +{money(received - due)}</small>}
+  </>
 }
 
 function PaymentDetails({ payments, readOnly }: { payments: Payments; readOnly: boolean }) {
@@ -63,8 +88,10 @@ function CallerForm({ day, caller, save, close }: Pick<Props, 'day' | 'save'> & 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (amount === null || invalid) return
-    const message = `${caller.name} · Total du ${dayLabel} ${replacing ? 'remplacé' : 'enregistré'} · ${money(amount)}`
-    const saved = await save(() => dailyPointApi.setCaller({ day, callerId: caller.id, previousId, amount }), message)
+    const message = `${caller.name} · Versement du ${dayLabel} ${replacing ? 'remplacé' : 'enregistré'} · ${money(amount)}`
+    const saved = await save(() => dailyPointApi.setCaller({
+      day, callerId: caller.id, previousId, amount, expectedCarryIn: caller.carryIn,
+    }), message)
     if (saved) close()
   }
 
@@ -78,16 +105,21 @@ function CallerForm({ day, caller, save, close }: Pick<Props, 'day' | 'save'> & 
       <output aria-live="polite">
         {invalid ? <span className="af-error">Saisissez un nombre entier de 0 à 999 999 999 FCFA.</span>
           : amount === null ? (replacing ? `Montant à remplacer · ${money(caller.amount)}` : 'Indiquez 0 si rien n’a été reçu.')
-          : replacing ? <>Le total du {dayLabel} passera de {money(caller.amount)} à <strong>{money(amount)}</strong>.</>
-          : <>Total du {dayLabel} · <strong>{money(amount)}</strong></>}
-        {caller.payments && amount !== null && !invalid && <span className="af-caller-preview">
+          : replacing ? <>Le reçu du {dayLabel} passera de {money(caller.amount)} à <strong>{money(amount)}</strong>.</>
+          : <>Versement du {dayLabel} · <strong>{money(amount)}</strong></>}
+        {caller.due != null ? <span className="af-caller-preview">
+          <span>Dû cumulé <strong>{money(caller.due)}</strong></span>
+          {amount !== null && !invalid && (amount > caller.due
+            ? <span className="af-pill af-blue">Surplus +{money(amount - caller.due)}</span>
+            : <span className={amount === caller.due ? 'af-pill af-done' : 'af-pill'}>Reste {money(caller.due - amount)}</span>)}
+        </span> : caller.payments && amount !== null && !invalid && <span className="af-caller-preview">
           Écart <Difference value={amount - caller.payments.total} />
         </span>}
       </output>
       <div className="af-actions">
         <button type="button" onClick={close}>Annuler</button>
         <button type="submit" className="af-primary" disabled={amount === null || invalid}>
-          {replacing ? 'Remplacer le total' : 'Enregistrer'}
+          {replacing ? 'Remplacer le montant' : 'Enregistrer'}
         </button>
       </div>
     </div>
@@ -114,25 +146,30 @@ function CallerHistory({ caller }: { caller: DailyCaller }) {
 
 export default function DailyCallers({ day, callers, canWrite, save }: Props) {
   const [expanded, setExpanded] = useState<number | null>(null)
+  const [reportFor, setReportFor] = useState<number | null>(null)
   if (!callers.length) return <div className="af-empty">Aucun appelant pour le {date.format(new Date(day))}.</div>
+  const cumulative = callers.some(caller => caller.due != null)
+  const balanceLabel = cumulative ? 'Reste à remettre' : 'Écart'
   return <>
     <p className="af-caller-help">
       <span>Un colis par commande. Pour Express, seul l’acompte est compté.</span>
-      <span>Écart = reçu en caisse − total enregistré</span>
+      <span>{cumulative ? 'Chaque versement règle les jours les plus anciens en premier.' : 'Écart = reçu en caisse − total du jour'}</span>
     </p>
-    <table className="af-table af-callers" aria-label="Encaissements par appelant en FCFA">
+    <table className={`af-table af-callers${cumulative ? ' af-cumulative' : ''}`} aria-label="Encaissements par appelant en FCFA">
       <thead><tr>
         <th scope="col">Appelant</th>
         <th scope="col">{expedition}</th>
         <th scope="col">{express}</th>
-        <th scope="col">Total enregistré</th>
+        <th scope="col">Total du jour</th>
+        {cumulative && <th scope="col">Dû cumulé</th>}
         <th scope="col">Reçu en caisse</th>
-        <th scope="col">Écart</th>
+        <th scope="col">{balanceLabel}</th>
         <th scope="col"><span className="sr-only">Actions</span></th>
       </tr></thead>
       {callers.map(caller => {
         const latest = caller.history[0]
-        const { payments } = caller
+        const { payments, carryIn, carryDays, due } = caller
+        const reportOpen = reportFor === caller.id && Boolean(carryDays?.length)
         const editable = canWrite && caller.active
         const hasItems = Boolean(payments?.items.length)
         const canOpen = editable || Boolean(latest) || hasItems
@@ -154,20 +191,33 @@ export default function DailyCallers({ day, callers, canWrite, save }: Props) {
             </td>
             <PaymentCount label={expedition} payment={payments?.expedition} />
             <PaymentCount label={express} payment={payments?.express} />
-            <td data-col="Total enregistré"><b>{payments ? money(payments.total) : '—'}</b></td>
+            <td data-col="Total du jour"><b>{payments ? money(payments.total) : '—'}</b></td>
+            {cumulative && <td data-col="Dû cumulé" className="af-caller-due">
+              <b>{due != null ? money(due) : '—'}</b>
+              {carryIn != null && (carryDays?.length
+                ? <button type="button" aria-expanded={reportOpen} className="af-caller-toggle"
+                    aria-label={`Report de ${caller.name} · ${money(carryIn)}`}
+                    onClick={() => setReportFor(reportOpen ? null : caller.id)}>
+                    Report {money(carryIn)} <ChevronDown size={13} aria-hidden="true" />
+                  </button>
+                : <small className="block">Report {money(carryIn)}</small>)}
+            </td>}
             <td data-col="Reçu en caisse">{latest ? <b className="af-green">{money(caller.amount)}</b>
               : <span className="af-muted" aria-label="Non saisi">—</span>}</td>
-            <td data-col="Écart" className="af-caller-difference">
-              {payments && latest ? <Difference value={caller.amount - payments.total} /> : '—'}
+            <td data-col={balanceLabel} className="af-caller-difference">
+              <Balance caller={caller} />
             </td>
             <td>{canOpen && <button type="button" className="af-action"
               aria-label={`${action} · ${caller.name}`} aria-expanded={open}
               onClick={() => setExpanded(open ? null : caller.id)}>{action}</button>}</td>
           </tr>
+          {reportOpen && <tr className="af-expand">
+            <td colSpan={8} className="af-detail"><CarryDetails caller={caller} /></td>
+          </tr>}
           {open && <tr className="af-expand">
-            <td colSpan={7} className="af-detail">
+            <td colSpan={cumulative ? 8 : 7} className="af-detail">
               <div className="af-drawer">
-                {editable && <CallerForm key={day + '-' + (latest?.id ?? 'new')} day={day} caller={caller}
+                {editable && <CallerForm key={`${day}-${latest?.id ?? 'new'}-${carryIn}`} day={day} caller={caller}
                   save={save} close={() => setExpanded(null)} />}
                 {payments && hasItems && <PaymentDetails payments={payments} readOnly={!editable} />}
                 {latest && <CallerHistory caller={caller} />}

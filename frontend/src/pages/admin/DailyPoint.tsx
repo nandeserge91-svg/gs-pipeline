@@ -407,6 +407,32 @@ function Drivers(actions: Actions) {
   </>
 }
 
+function CallerBalances({ callers }: { callers: DailyCaller[] }) {
+  // Les anciennes clôtures n'ont pas de soldes par appelant.
+  if (!callers.length) return null
+  let carry = 0, due = 0, left = 0, unpaid = 0, extra = 0
+  for (const c of callers) {
+    if (c.carryIn == null || c.due == null || c.remaining == null) return null
+    carry += c.carryIn
+    due += c.due
+    left += c.remaining
+    if (c.remaining > 0) unpaid++
+    extra += Math.max(0, c.amount - c.due)
+  }
+  return <section className="af-panel af-caller-balances" aria-label="Soldes des appelants">
+    <Metric label="Report antérieur" value={carry}>
+      Depuis le 20 déc. 2026
+    </Metric>
+    <Metric label="Dû cumulé" value={due}>
+      Report + total du jour
+    </Metric>
+    <Metric label="Reste à recevoir" value={left} tone={unpaid ? 'af-amber' : 'af-green'}>
+      {unpaid ? `${unpaid} appelant${unpaid > 1 ? 's' : ''}` : 'Tout est réglé'}
+      {extra > 0 && ` · Surplus non déduit de ${money(extra)}`}
+    </Metric>
+  </section>
+}
+
 function CallerMetrics({ callers }: { callers: DailyCaller[] }) {
   const recorded = callers.filter(c => c.history.length).length
   const payments = callers.flatMap(c => c.payments ? [c.payments] : [])
@@ -414,16 +440,17 @@ function CallerMetrics({ callers }: { callers: DailyCaller[] }) {
   const shipments = total(payments, p => p.expedition.count)
   const express = total(payments, p => p.express.count)
   const parcels = (count: number) => known ? fmt(count) + ' colis' : 'Détail indisponible'
-  return <section className="af-logistics af-caller-metrics" aria-label="Paiements des appelants">
+  return <><section className="af-logistics af-caller-metrics" aria-label="Paiements des appelants">
     <div><span><Truck size={16} />Expédition 100 %</span>
       <b>{known ? money(total(payments, p => p.expedition.amount)) : '—'}</b><small>{parcels(shipments)}</small></div>
     <div><span><Zap size={16} />Express 10 %</span>
       <b>{known ? money(total(payments, p => p.express.amount)) : '—'}</b><small>{parcels(express)}</small></div>
-    <div><span><PackageCheck size={16} />Total enregistré</span>
+    <div><span><PackageCheck size={16} />Total du jour</span>
       <b>{known ? money(total(payments, p => p.total)) : '—'}</b><small>{parcels(shipments + express)}</small></div>
     <div className="af-rate"><span><Wallet size={16} />Reçu en caisse</span>
       <b>{money(total(callers, c => c.amount))}</b><small>{recorded} saisie{recorded > 1 && 's'} sur {callers.length}</small></div>
   </section>
+  <CallerBalances callers={callers} /></>
 }
 
 function CallerBreakdown({ point: p }: { point: Point }) {
@@ -676,7 +703,8 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
     const date = params.get('date')
     const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= (callersOnly ? '2026-12-19' : '2000-01-01') && date <= today()
       && Number.isFinite(Date.parse(date)) && shift(date, 0) === date
-    return { day: valid ? date : shift(today(), -1), tab: callersOnly ? 'Appelants' : 'Livreurs' }
+    const showCallers = callersOnly || params.get('tab') === 'appelants'
+    return { day: valid ? date : shift(today(), -1), tab: showCallers ? 'Appelants' : 'Livreurs' }
   })
   const { day, tab } = page
   const [saving, setSaving] = useState(false)
@@ -713,9 +741,12 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
 
   function go(next: Tab, options?: Partial<Page>) {
     setWriteError('')
-    if (options?.day && options.day !== day) {
+    const showCallers = !callersOnly && next === 'Appelants'
+    if ((options?.day && options.day !== day) || showCallers !== (params.get('tab') === 'appelants')) {
       const updated = new URLSearchParams(params)
-      updated.set('date', options.day)
+      updated.set('date', options?.day ?? day)
+      if (showCallers) updated.set('tab', 'appelants')
+      else updated.delete('tab')
       setParams(updated, { replace: true })
     }
     setPage({ tab: next, day, ...options })
@@ -811,7 +842,7 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
           : tab === 'Dettes' ? 'Solde actualisé après chaque règlement · FCFA'
           : tab === 'Livreurs' ? 'Montants dus par date de tournée · FCFA · Abidjan'
           : 'Montants en FCFA · Heure d’Abidjan'}
-          {point.trackingFrom && !saving && <div>Suivi depuis le {fr(point.trackingFrom)} inclus.</div>}
+          {point.trackingFrom && !saving && tab !== 'Appelants' && <div>Suivi depuis le {fr(point.trackingFrom)} inclus.</div>}
         </div>
       </>}
     </div>

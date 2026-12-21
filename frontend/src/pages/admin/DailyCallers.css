@@ -12,7 +12,46 @@
 #af-point .af-callers .af-record td:last-child {width: 100px}
 #af-point .af-caller-count small {display: block; margin-top: 2px}
 #af-point .af-caller-count {font-weight: 650}
-#af-point .af-caller-preview {display: flex; align-items: center; gap: 6px; margin-top: 5px}
+#af-point .af-caller-preview {display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px}
+#af-point .af-cumulative th {white-space: normal; text-wrap: balance}
+#af-point .af-cumulative td[data-col] {white-space: normal; overflow-wrap: anywhere}
+#af-point .af-cumulative .af-caller-due b {color: var(--af-blue)}
+#af-point .af-caller-difference .af-caller-surplus {display: block; color: var(--af-blue); margin-top: 2px}
+#af-point .af-cumulative .af-caller-toggle {
+  display: flex;
+  margin: 1px 0 0 auto;
+  padding: 2px 0;
+  gap: 3px;
+  min-height: 24px;
+  border: none;
+  color: var(--af-blue);
+  background: transparent;
+  font-size: 12px;
+  white-space: normal;
+  text-align: inherit;
+}
+#af-point .af-caller-toggle svg {flex-shrink: 0}
+#af-point .af-caller-toggle[aria-expanded=true] svg {transform: rotate(180deg)}
+#af-point .af-caller-carry {padding: 14px 17px; background: var(--af-soft); overflow-wrap: anywhere}
+#af-point .af-caller-carry ol {
+  margin-top: 9px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
+  gap: 7px;
+  max-height: 215px;
+  overflow-y: auto;
+}
+#af-point .af-caller-carry li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--af-panel);
+  border: 1px solid var(--af-line);
+}
+#af-point .af-caller-carry time {color: var(--af-muted)}
 
 #af-point .af-callers .af-form.af-caller-save {
   grid-template-columns: minmax(180px, 1fr) minmax(200px, 1.4fr) auto;
@@ -59,6 +98,10 @@
   #af-point .af-table.af-callers .af-caller-difference .af-pill {display: inline-block; padding-block: 2px; white-space: normal}
   #af-point .af-callers .af-form.af-caller-save {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px}
   #af-point .af-caller-save .af-actions {grid-column: 1 / -1}
+  #af-point .af-table.af-cumulative .af-record {grid-template-columns: repeat(6, minmax(0, 1fr))}
+  #af-point .af-table.af-cumulative .af-record td:last-child {grid-column: 5 / 7}
+  #af-point .af-table.af-cumulative td[data-col] {grid-column: span 2}
+  #af-point .af-cumulative .af-caller-toggle {margin-left: 0; min-height: 32px}
 }
 
 @container afbox (max-width: 625px) {
@@ -74,6 +117,8 @@
   }
   #af-point .af-table.af-callers .af-record .af-caller-count + .af-caller-count {background: #e1f8ee}
   #af-point .af-table.af-callers .af-caller-count::before {font-weight: 600; color: var(--af-ink)}
+  #af-point .af-table.af-cumulative td[data-col] {grid-column: span 3}
+  #af-point .af-caller-carry {padding: 12px}
 }
 
 @container afbox (max-width: 565px) {
@@ -89,5 +134,5 @@
 
 @container afbox (max-width: 375px) {
   #af-point .af-table.af-callers td[data-col] {grid-column: span 3}
-  #af-point .af-table.af-callers .af-record .af-caller-difference {grid-column: 1 / -1; display: flex; align-items: center; gap: 8px}
+  #af-point .af-table.af-callers:not(.af-cumulative) .af-record .af-caller-difference {grid-column: 1 / -1; display: flex; align-items: center; gap: 8px}
 }

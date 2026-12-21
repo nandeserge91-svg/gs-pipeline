@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { loadDailyDrivers, deliveryLine } from './daily-deliveries.service.js';
-import { emptyPayments, paymentsByCaller } from './daily-caller-payments.service.js';
+import { emptyPayments } from './daily-caller-payments.service.js';
+import { carryFrom, loadCallerBalances } from './daily-caller-balances.service.js';
 import { startOfAppDay } from '../utils/appDayBounds.js';
 
 const driverKinds = ['RECEIPT', 'DIRECT', 'DEDUCTION'];
@@ -99,9 +100,10 @@ function publicEntry({ requestId, actorId, beforeClose, ...e }) {
 }
 
 async function loadDailyCallers(tx, day, includePayments) {
-  const payments = includePayments ? await paymentsByCaller(tx, day) : new Map();
+  const { payments, balances } = includePayments
+    ? await loadCallerBalances(tx, day) : { payments: new Map(), balances: new Map() };
   const users = await tx.user.findMany({
-    where: { role: 'APPELANT', OR: [{ actif: true }, { id: { in: [...payments.keys()] } }] },
+    where: { role: 'APPELANT', OR: [{ actif: true }, { id: { in: [...payments.keys(), ...balances.keys()] } }] },
     select: { id: true, nom: true, prenom: true, actif: true },
     orderBy: [{ prenom: 'asc' }, { nom: 'asc' }, { id: 'asc' }],
   });
@@ -118,6 +120,14 @@ async function loadDailyCallers(tx, day, includePayments) {
     const row = rows.get(callerId);
     if (!row.history.length) row.amount = amount;
     row.history.push({ id, amount, actor, createdAt: createdAt.toISOString() });
+  }
+  if (includePayments && day >= carryFrom) {
+    for (const row of rows.values()) {
+      const { carryIn, carryDays } = balances.get(row.id) ?? { carryIn: 0, carryDays: [] };
+      const due = carryIn + row.payments.total;
+      requireValid(Number.isSafeInteger(due), 'Vérifiez les montants de cet appelant.');
+      Object.assign(row, { carryIn, carryDays, due, remaining: Math.max(0, due - row.amount) });
+    }
   }
   return [...rows.values()];
 }
@@ -293,6 +303,12 @@ export async function saveCallerTotal(tx, input, user, today) {
     where: { day, callerId }, orderBy: { id: 'desc' }, select: { id: true },
   });
   requireValid(previousId === (latest?.id ?? null), 'Le total de cet appelant a changé. Vérifiez la dernière saisie.', 409);
+  // Une autre personne a pu corriger une date précédente pendant la saisie.
+  if (input.expectedCarryIn !== undefined && day > carryFrom) {
+    const { balances } = await loadCallerBalances(tx, day);
+    requireValid(input.expectedCarryIn === (balances.get(callerId)?.carryIn ?? 0),
+      'Le report de cet appelant a changé. Vérifiez le nouveau montant dû avant de confirmer.', 409);
+  }
   return tx.dailyCallerTotal.create({
     data: { ...data, callerName: fullName(caller), ...actorInfo(user) }, select: { id: true },
   });

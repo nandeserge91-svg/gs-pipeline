@@ -42,6 +42,10 @@ export interface DailyCaller {
   active: boolean
   amount: number
   payments?: CallerPayments
+  carryIn?: number
+  carryDays?: {day: string; amount: number}[]
+  due?: number
+  remaining?: number
   history: {id: number; amount: number; actor: string; createdAt: string}[]
 }
 interface CallerSheet {
@@ -122,7 +126,7 @@ export const dailyPointApi = {
   async callers(day: string): Promise<CallerSheet> {
     return (await api.get(path + '/callers', {params: {day}})).data
   },
-  async setCaller(entry: {day: string; callerId: number; previousId: number | null; amount: number}): Promise<void> {
+  async setCaller(entry: {day: string; callerId: number; previousId: number | null; amount: number; expectedCarryIn?: number}): Promise<void> {
     await api.post(path + '/callers', {...entry, requestId: crypto.randomUUID()})
   },
   async add(entry: NewEntry): Promise<void> {
