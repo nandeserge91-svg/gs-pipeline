@@ -772,3 +772,61 @@ model StoreConfig {
   
   @@map("store_config")
 }
+
+// Journal en FCFA. day = journée d'origine, booked = date d'encaissement.
+// Les noms sont conservés même si le compte ou la commande change ensuite.
+model DailyEntry {
+  id         Int      @id @default(autoincrement())
+  requestId  String   @unique @db.Uuid
+  day        String   @db.VarChar(10)
+  booked     String   @db.VarChar(10)
+  kind       String   @db.VarChar(16)
+  driverId   Int?
+  driverName String   @default("")
+  value      Int
+  receiver   String   @default("") @db.VarChar(80)
+  mode       String   @default("") @db.VarChar(32)
+  note       String   @default("") @db.VarChar(250)
+  actorId    Int
+  actor      String
+  createdAt  DateTime @default(now())
+
+  @@index([day, driverId])
+  @@index([booked])
+  @@map("daily_entries")
+}
+
+model DailyClosure {
+  day        String   @id @db.VarChar(10)
+  verified   BigInt
+  snapshot   Json
+  note       String   @db.VarChar(250)
+  actorId    Int
+  actor      String
+  createdAt  DateTime @default(now())
+  debts      DailyDebt[]
+  deliveries ClosedDelivery[]
+
+  @@map("daily_closures")
+}
+
+model DailyDebt {
+  day        String       @db.VarChar(10)
+  driverId   Int
+  driverName String
+  initial    BigInt
+  closure    DailyClosure @relation(fields: [day], references: [day], onDelete: Restrict)
+
+  @@id([day, driverId])
+  @@map("daily_debts")
+}
+
+// Une commande ne peut entrer que dans un seul bilan définitif.
+model ClosedDelivery {
+  orderId    Int          @id
+  day        String       @db.VarChar(10)
+  closure    DailyClosure @relation(fields: [day], references: [day], onDelete: Restrict)
+
+  @@index([day])
+  @@map("closed_deliveries")
+}

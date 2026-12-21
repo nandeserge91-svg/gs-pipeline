@@ -1,0 +1,204 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+
+const testUrl = process.env.DAILY_POINT_TEST_DATABASE_URL;
+const day = '2005-01-04';
+const nextDay = '2005-01-05';
+const start = new Date(day + 'T00:00:00Z');
+const end = new Date('2005-01-06T00:00:00Z');
+
+function checkDatabase() {
+  let url;
+  try { url = new URL(testUrl); } catch { throw new Error('URL PostgreSQL de test invalide.'); }
+  if (process.env.DATABASE_URL !== testUrl ||
+      !['postgresql:', 'postgres:'].includes(url.protocol) || url.hostname !== '127.0.0.1' ||
+      url.pathname !== '/meta_test' || url.hash ||
+      (url.search !== '' && url.search !== '?schema=public')) {
+    throw new Error('DATABASE_URL et DAILY_POINT_TEST_DATABASE_URL doivent désigner la même base PostgreSQL de test 127.0.0.1/meta_test.');
+  }
+}
+
+// Appel direct du routeur monté sous /api/accounting/daily-point. Pas de port
+// ouvert, pas de démarrage du serveur, des tâches planifiées ou des notifications.
+function call(router, token, method, url, body) {
+  return new Promise((resolve, reject) => {
+    const req = {
+      method, url, body, query: Object.fromEntries(new URL(url, 'http://127.0.0.1').searchParams),
+      headers: token ? { authorization: 'Bearer ' + token } : {}
+    };
+    const res = {
+      statusCode: 200,
+      set() { return this; },
+      setHeader() { return this; },
+      status(code) { this.statusCode = code; return this; },
+      json(data) { resolve({ status: this.statusCode, data: JSON.parse(JSON.stringify(data)) }); },
+      end() { resolve({ status: this.statusCode }); }
+    };
+    router.handle(req, res, error => reject(error ?? new Error('Route introuvable ' + method + ' ' + url)));
+  });
+}
+
+function success(response) {
+  assert.ok(response.status >= 200 && response.status < 300,
+    `Réponse inattendue ${response.status} — ${response.data?.error || ''}`);
+  return response.data;
+}
+
+test('Point journalier PostgreSQL, de la livraison au recouvrement après clôture', {
+  skip: !testUrl && 'DAILY_POINT_TEST_DATABASE_URL absente',
+  timeout: 60000
+}, async t => {
+  // Vérifier les deux URL avant tout import qui chargerait dotenv ou un client.
+  checkDatabase();
+  const previousSecret = process.env.JWT_SECRET;
+  process.env.JWT_SECRET = randomUUID();
+  t.after(() => {
+    if (previousSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = previousSecret;
+  });
+  const { PrismaClient } = await import('@prisma/client');
+  const db = new PrismaClient({ datasources: { db: { url: testUrl } } });
+  const { default: apiDb } = await import('../config/prisma.js');
+  const tag = randomUUID();
+  let admin, driver, list, order;
+  // Le routeur ouvre ses propres transactions. Nettoyer uniquement les objets
+  // de cette exécution, y compris après un échec d'assertion.
+  t.after(async () => {
+    try {
+      const cleanup = [];
+      if (admin) cleanup.push(db.dailyEntry.deleteMany({ where: { actorId: admin.id } }));
+      if (order) cleanup.push(db.closedDelivery.deleteMany({ where: { orderId: order.id } }));
+      if (driver) cleanup.push(db.dailyDebt.deleteMany({ where: { day, driverId: driver.id } }));
+      if (admin) cleanup.push(db.dailyClosure.deleteMany({ where: { day, actorId: admin.id } }));
+      if (order) cleanup.push(db.order.deleteMany({ where: { id: order.id } }));
+      if (list) cleanup.push(
+        db.tourneeStock.deleteMany({ where: { deliveryListId: list.id } }),
+        db.deliveryList.deleteMany({ where: { id: list.id } })
+      );
+      cleanup.push(db.user.deleteMany({ where: { email: { in: [`ADMIN-${tag}@example.invalid`, `LIVREUR-${tag}@example.invalid`] } } }));
+      await db.$transaction(cleanup);
+    } finally {
+      await Promise.all([db.$disconnect(), apiDb.$disconnect()]);
+    }
+  });
+
+  const { default: router } = await import('../routes/daily-point.routes.js');
+  const dates = { in: [day, nextDay] };
+  const range = { gte: start, lt: end };
+  assert.deepEqual(await Promise.all([
+    db.dailyClosure.count({ where: { day: dates } }),
+    db.dailyEntry.count({ where: { OR: [{ day: dates }, { booked: dates }] } }),
+    db.order.count({ where: { deliveredAt: range } }),
+    db.tourneeStock.count({ where: { colisRemisAt: range } })
+  ]), [0, 0, 0, 0], 'Les deux journées fictives doivent être libres.');
+
+  const createUser = role => db.user.create({ data: {
+    role, actif: true, email: `${role}-${tag}@example.invalid`, password: randomUUID(),
+    nom: 'Fictif', prenom: role === 'ADMIN' ? 'Caisse' : 'Livreur'
+  } });
+  admin = await createUser('ADMIN');
+  driver = await createUser('LIVREUR');
+  list = await db.deliveryList.create({ data: {
+    nom: 'Test ' + tag, date: start, delivererId: driver.id,
+    tourneeStock: { create: {
+      colisRemis: 1, colisRemisConfirme: true, colisRemisAt: new Date(day + 'T08:00:00Z'), colisRemisBy: admin.id
+    } }
+  } });
+  order = await db.order.create({ data: {
+    clientNom: 'Client fictif', clientVille: 'Ville fictive', clientTelephone: '0000000000',
+    produitNom: 'Article test', quantite: 2, montant: 10000, deliveryType: 'LOCAL',
+    delivererId: driver.id, deliveryListId: list.id, deliveryDate: start,
+    status: 'LIVREE', deliveredAt: new Date(day + 'T13:00:00Z')
+  } });
+
+  const token = user => jwt.sign({ userId: user.id }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const adminToken = token(admin);
+  const get = async (date = day) => success(await call(router, adminToken, 'GET', '/?day=' + date));
+  const add = body => call(router, adminToken, 'POST', '/entries', body);
+  const close = (revision, verified) => call(router, adminToken, 'POST', '/close', {
+    day, revision, verified, note: 'Contrôle de caisse fictif'
+  });
+  const entry = (revision, kind, value, booked = day) => ({
+    requestId: randomUUID(), day, booked, kind, value, revision, note: 'Opération fictive',
+    ...(kind === 'NANDE' ? {} : { driverId: driver.id }),
+    ...(['DIRECT', 'RECEIPT'].includes(kind) && { receiver: 'Caisse test', mode: 'Espèces' })
+  });
+
+  for (const [method, url] of [['GET', '/?day=' + day], ['POST', '/entries'], ['POST', '/close']]) {
+    assert.equal((await call(router, null, method, url, {})).status, 401);
+    assert.equal((await call(router, token(driver), method, url, {})).status, 403);
+  }
+  const initial = await get();
+  assert.equal(initial.closure, null);
+  assert.equal(initial.drivers.length, 1);
+  const [source] = initial.drivers;
+  assert.deepEqual([source.id, source.given, source.open, source.gross, source.left], [driver.id, 1, 0, 10000, 10000]);
+  assert.equal(source.deliveries[0].ref, order.orderReference);
+  assert.ok(initial.revision);
+
+  const direct = entry(initial.revision, 'DIRECT', 1000);
+  success(await add(direct));
+  success(await add(direct)); // Même requête reçue deux fois, un seul paiement.
+  assert.equal((await add({ ...direct, value: 1100 })).status, 409);
+  assert.equal((await add(entry(initial.revision, 'DEDUCTION', 500))).status, 409);
+  const afterDirect = await get();
+  assert.equal(afterDirect.totalIn, 1000);
+  success(await add(entry(afterDirect.revision, 'DEDUCTION', 500)));
+  success(await add(entry((await get()).revision, 'RECEIPT', 6500)));
+
+  // Deux opérations distinctes portant sur la même révision, une seule doit passer.
+  const revision = (await get()).revision;
+  const concurrent = await Promise.all([add(entry(revision, 'NANDE', 2000)), add(entry(revision, 'NANDE', 2000))]);
+  assert.equal(concurrent.filter(r => r.status >= 200 && r.status < 300).length, 1);
+  assert.equal(concurrent.filter(r => r.status === 409).length, 1);
+  const point = await get();
+  const [line] = point.drivers;
+  assert.deepEqual([line.direct, line.deduction, line.due, line.paid, line.left], [1000, 500, 8500, 6500, 2000]);
+  assert.deepEqual([point.totalIn, point.totalOut, point.net], [7500, 2000, 5500]);
+  assert.equal((await close(revision, 5500)).status, 409);
+  assert.equal((await close(point.revision, 5501)).status, 400);
+  assert.equal((await call(router, adminToken, 'POST', '/close', {
+    day, verified: 5500, revision: point.revision, note: '  '
+  })).status, 400);
+  assert.equal((await get()).closure, null);
+  success(await close(point.revision, 5500));
+
+  const frozen = await get();
+  assert.equal(frozen.closure.verified, 5500);
+  assert.equal(frozen.left, 2000);
+  assert.equal((await add(entry(frozen.revision, 'NANDE', 1))).status, 409);
+  assert.equal((await close(frozen.revision, 5500)).status, 409);
+  // Une correction de date ne doit ni rouvrir le point, ni créer une seconde dette.
+  await db.order.update({ where: { id: order.id }, data: {
+    montant: 99000, deliveredAt: new Date(nextDay + 'T11:00:00Z')
+  } });
+
+  const findDebt = p => p.debts.find(d => d.day === day && d.driverId === driver.id);
+  const tomorrow = await get(nextDay);
+  assert.equal(tomorrow.net, 0);
+  assert.equal(tomorrow.due, 0);
+  assert.equal(tomorrow.drivers.find(d => d.id === driver.id).deliveries.length, 0);
+  const debt = findDebt(tomorrow);
+  assert.deepEqual([debt.initial, debt.left], [2000, 2000]);
+  assert.ok(debt.revision);
+  assert.equal((await add(entry(debt.revision, 'RECEIPT', 2001, nextDay))).status, 400);
+  success(await add(entry(debt.revision, 'RECEIPT', 1200, nextDay)));
+  assert.equal((await add(entry(debt.revision, 'RECEIPT', 1, nextDay))).status, 409);
+  const partial = await get(nextDay);
+  assert.deepEqual([partial.net, findDebt(partial).left], [1200, 800]);
+  const lastPayment = entry(findDebt(partial).revision, 'RECEIPT', 800, nextDay);
+  success(await add(lastPayment));
+  success(await add(lastPayment));
+  const settled = await get(nextDay);
+  assert.equal(findDebt(settled).left, 0);
+  assert.equal(findDebt(settled).entries.length, 2);
+  assert.deepEqual([settled.totalIn, settled.totalOut, settled.net], [2000, 0, 2000]);
+  const archive = await get();
+  assert.ok(archive.warnings.length > 0, 'Signaler la correction de livraison intervenue après clôture.');
+  assert.deepEqual(archive.drivers, frozen.drivers);
+  assert.deepEqual(archive.cash, frozen.cash);
+  assert.deepEqual(archive.closure, frozen.closure);
+  assert.deepEqual([archive.net, archive.left], [5500, 2000]);
+});

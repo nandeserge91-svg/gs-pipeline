@@ -19,6 +19,7 @@ import {
   Menu,
   X,
   DollarSign,
+  ClipboardCheck,
   Bell,
   Calendar,
   Settings,
@@ -59,6 +60,7 @@ export default function Layout({ children }: LayoutProps) {
           { icon: BarChart3, label: 'Statistiques', path: '/admin/stats' },
           { icon: Package, label: 'Stats par Produit', path: '/admin/product-stats' },
           { icon: DollarSign, label: 'Comptabilité', path: '/admin/accounting' },
+          { icon: ClipboardCheck, label: 'Point journalier', path: '/admin/point-journalier' },
           { icon: Settings, label: 'Paramètres SMS', path: '/admin/sms-settings' },
           { icon: Radio, label: 'Suivi Meta', path: '/admin/meta-settings' },
         ];

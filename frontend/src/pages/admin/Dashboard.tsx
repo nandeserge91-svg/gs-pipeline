@@ -16,6 +16,7 @@ import ExpeditionsExpress from './ExpeditionsExpress';
 import Deliveries from '../gestionnaire/Deliveries';
 import ValidatedOrders from '../gestionnaire/ValidatedOrders';
 import Accounting from './Accounting';
+import DailyPoint from './DailyPoint';
 import ExpressAgence from '../gestionnaire/ExpressAgence';
 import RDV from '../appelant/RDV';
 import SmsSettings from './SmsSettings';
@@ -43,6 +44,7 @@ export default function AdminDashboard() {
       <Route path="stats" element={<Stats />} />
       <Route path="product-stats" element={<ProductStats />} />
       <Route path="accounting" element={<Accounting />} />
+      <Route path="point-journalier" element={<DailyPoint />} />
       <Route path="sms-settings" element={<SmsSettings />} />
       <Route path="meta-settings" element={<MetaSettings />} />
     </Routes>
