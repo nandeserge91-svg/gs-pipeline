@@ -254,13 +254,22 @@
  #af-point .af-quick .af-foot {justify-content:space-between}
  #af-point .af-quick-links button {min-height:39px}
  #af-point nav {display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:3px; padding:8px}
- #af-point nav button {grid-column:span 2; font-size:12.5px; padding:6px 4px}
- #af-point nav button:nth-child(n+4) {grid-column:span 3}
+ #af-point nav button {grid-column:span 2; font-size:12.5px; padding:6px 4px; white-space:normal}
  #af-point .af-box .af-side {min-width:0}
  #af-point .af-table .af-record td:first-child {padding-left:0}
 }
 @container afbox (max-width:332px) {
+ #af-point nav button {grid-column:span 3}
  #af-point .af-rate>svg {display:none}
  #af-point .af-logistics span {font-size:11px}
  #af-point .af-tools {gap:4px}
+}
+
+#af-point .af-caller-breakdown {padding:9px 0; color:var(--af-blue)}
+#af-point .af-caller-metrics {grid-template-columns:2fr 1fr; background:linear-gradient(100deg,#e2f9ee,#fff 65%)}
+@container afbox (max-width:565px) {
+ #af-point .af-caller-metrics {grid-template-columns:minmax(0,1fr)}
+ #af-point .af-caller-metrics .af-stat:first-child {grid-column:1}
+ #af-point .af-caller-metrics .af-stat:nth-child(2) {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+ #af-point .af-caller-metrics .af-line {flex:1 1 40px; margin-top:0}
 }

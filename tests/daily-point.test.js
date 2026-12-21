@@ -20,6 +20,18 @@ test('les excédents ne compensent pas les dettes et les acomptes ne rentrent pa
   assert.equal(p.cash.length, 8);
 });
 
+test('le total manuel des appelants alimente la caisse sans changer les soldes livreurs', () => {
+  const entries = [entry('RECEIPT', 3500, 1), entry('NANDE', 2000)];
+  const initial = calculatePoint(day, [driver], entries);
+  const caller = { id: 7, amount: 12000, history: [{ id: 3, amount: 12000 }, { id: 1, amount: 8000 }] };
+  const p = calculatePoint(day, [driver], entries, [caller, { id: 8, amount: 0, history: [] }]);
+  assert.deepEqual([p.callerTotal, p.totalIn, p.totalOut, p.net], [12000, 15500, 2000, 13500]);
+  assert.deepEqual([p.due, p.left, p.paid, p.excess], [10000, 6500, 3500, 0]);
+  assert.deepEqual(p.drivers, initial.drivers);
+  assert.notEqual(p.revision, initial.revision);
+  assert.equal(calculatePoint(day, [driver], entries, [caller]).revision, p.revision);
+});
+
 test('un versement reste visible si la commande a changé de livreur', () => {
   const p = calculatePoint(day, [], [{ ...entry('RECEIPT', 300, 5), driverName: 'Cinq' }]);
   assert.equal(p.net, 300);

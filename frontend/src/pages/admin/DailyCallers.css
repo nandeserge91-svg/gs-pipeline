@@ -1,0 +1,52 @@
+#af-point .af-caller-help {
+  color: var(--af-muted);
+  font-size: 13px;
+  padding: 14px 17px;
+}
+
+#af-point .af-callers th:nth-child(2),
+#af-point .af-callers .af-record td:nth-child(2) {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#af-point .af-callers .af-record td:nth-child(3) {font-size: 15px; text-align: right}
+#af-point .af-callers .af-record td:last-child {width: 125px}
+#af-point .af-callers .af-form.af-caller-save {
+  grid-template-columns: minmax(180px, 1fr) minmax(200px, 1.4fr) auto;
+  gap: 14px;
+}
+
+#af-point .af-caller-save input[aria-invalid=true] {border-color: var(--af-red)}
+#af-point .af-caller-save output {
+  color: var(--af-muted);
+  font-size: 13px;
+  min-height: 40px;
+  align-content: center;
+}
+
+#af-point .af-caller-save output strong {color: var(--af-blue)}
+#af-point .af-caller-save .af-primary {width: auto}
+#af-point .af-callers form + .af-caller-history {margin-top: 18px; border-top: 1px solid var(--af-line); padding-top: 14px}
+#af-point .af-caller-history h3 {display: flex; align-items: center; gap: 7px}
+#af-point .af-caller-history ol {max-height: 240px; overflow-y: auto; margin-top: 6px}
+#af-point .af-caller-history .af-item {padding: 10px 0}
+#af-point .af-caller-history .af-pill {margin-right: 8px}
+
+@container afbox (max-width: 880px) {
+  #af-point .af-table.af-callers .af-record {grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center}
+  #af-point .af-table.af-callers .af-record td:first-child {grid-column: 1 / 5}
+  #af-point .af-table.af-callers .af-record td:last-child {grid-column: 5 / 7; width: auto}
+  #af-point .af-table.af-callers td[data-col] {grid-column: span 3; align-self: start}
+  #af-point .af-callers .af-form.af-caller-save {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px}
+  #af-point .af-caller-save .af-actions {grid-column: 1 / -1}
+}
+
+@container afbox (max-width: 565px) {
+  #af-point .af-caller-help {padding: 12px; font-size: 12px}
+  #af-point .af-caller-save .af-actions button {flex: 1 0 auto}
+  #af-point .af-callers .af-form.af-caller-save {grid-template-columns: minmax(0, 1fr)}
+  #af-point .af-caller-save output {min-height: auto}
+  #af-point .af-callers .af-action {padding-inline: 8px}
+}

@@ -798,6 +798,24 @@ model DailyEntry {
   @@map("daily_entries")
 }
 
+// Totaux déclarés, sans recalcul à partir des commandes. La dernière version
+// de chaque couple (jour, appelant) est la seule qui entre dans la caisse.
+model DailyCallerTotal {
+  id          Int      @id @default(autoincrement())
+  requestId   String   @unique @db.Uuid
+  day         String   @db.VarChar(10)
+  callerId    Int
+  callerName  String
+  amount      Int
+  previousId  Int?     @unique
+  actorId     Int
+  actor       String
+  createdAt   DateTime @default(now())
+
+  @@index([day, callerId, id])
+  @@map("daily_caller_totals")
+}
+
 model DailyClosure {
   day        String   @id @db.VarChar(10)
   verified   BigInt

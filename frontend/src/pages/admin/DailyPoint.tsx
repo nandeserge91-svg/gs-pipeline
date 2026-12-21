@@ -2,15 +2,17 @@ import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type Re
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
+import { useAuthStore } from '@/store/authStore'
 import { Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   dailyPointApi, entryLabels, paymentModes,
-  type DailyPoint as Point, type DailyDriver, type DailyEntry, type Debt, type EntryKind,
+  type DailyPoint as Point, type DailyDriver, type DailyEntry, type Debt, type EntryKind, type DailyCaller,
 } from './dailyPointApi'
 import './DailyPoint.css'
+import DailyCallers from './DailyCallers'
 
-const tabs = ['Livreurs', 'Caisse', 'Dettes', 'Alertes', 'Clôture'] as const
+const tabs = ['Livreurs', 'Appelants', 'Caisse', 'Dettes', 'Alertes', 'Clôture'] as const
 type Tab = typeof tabs[number]
 type Page = { day: string; tab: Tab; driver?: number; debt?: string; from?: Tab }
 type Actions = {
@@ -133,6 +135,12 @@ function Supplement({ debt }: { debt: Debt }) {
 }
 
 function Metrics({ point: p, tab }: { point: Point; tab: Tab }) {
+  if (tab === 'Appelants') return <CallerMetrics callers={p.callers} />
+  if (tab === 'Caisse' || tab === 'Clôture') return <div className="af-panel">
+    <Metric label="Entrées" value={p.totalIn} tone="af-green">Dont {money(p.callerTotal)} des appelants</Metric>
+    <Metric label="Sorties" value={p.totalOut} tone="af-amber">Toutes les dépenses du jour</Metric>
+    <Metric label="Net de caisse" value={p.net} tone={p.net < 0 ? 'af-red' : 'af-green'}>{p.closure ? 'Net vérifié' : 'Au ' + fr(p.day)}</Metric>
+  </div>
   if (tab === 'Dettes') {
     const initial = total(p.debts, d => d.initial)
     const supplements = total(p.debts, d => d.supplement ?? 0)
@@ -399,6 +407,35 @@ function Drivers(actions: Actions) {
   </>
 }
 
+function CallerMetrics({ callers }: { callers: DailyCaller[] }) {
+  const recorded = callers.filter(c => c.history.length).length
+  return <div className="af-panel af-caller-metrics">
+    <div className="af-stat">
+      <span className="af-caption">Total encaissé par les appelants</span>
+      <b className="af-green">{fmt(total(callers, c => c.amount))} <em>F CFA</em></b>
+      <small>Expéditions à 100 % et acomptes Express à 10 % réunis</small>
+    </div>
+    <div className="af-stat">
+      <span className="af-caption">Appelants avec saisie</span>
+      <b>{recorded} <em>sur {callers.length}</em></b>
+      <div className="af-line" aria-hidden="true"><div style={{width: (callers.length ? recorded / callers.length * 100 : 0) + '%'}} /></div>
+    </div>
+  </div>
+}
+
+function CallerBreakdown({ point: p }: { point: Point }) {
+  const recorded = p.callers.filter(c => c.history.length)
+  if (!recorded.length) return null
+  return <details className="af-caller-breakdown">
+    <summary>Appelants · {money(p.callerTotal)}</summary>
+    {recorded.map(c => <Line key={c.id} label={c.name}>{money(c.amount)}</Line>)}
+  </details>
+}
+
+function CallerPoint({ point: p, save }: Actions) {
+  return <DailyCallers day={p.day} callers={p.callers} canWrite={!p.closure} save={save} />
+}
+
 function Cash({ point: p, save }: Actions) {
   const [open, setOpen] = useState(false)
   const incoming = p.cash.filter(e => !outflow(e.kind) && e.kind !== 'DEDUCTION')
@@ -410,13 +447,14 @@ function Cash({ point: p, save }: Actions) {
     receivers.set(name, (receivers.get(name) || 0) + e.value)
   }
   return <>
-    <div className="af-total">La caisse du {fr(p.day)} regroupe les versements du point et les règlements de dettes enregistrés à cette date.</div>
+    <div className="af-total">Caisse du {fr(p.day)} · Les encaissements saisis dans « Appelants » sont déjà inclus dans les entrées.</div>
     <div className="af-grid">
       <section>
         <h3>Entrées du {fr(p.day)}</h3>
         {Array.from(receivers, ([name, value]) => <Line key={name} label={name}>{money(value)}</Line>)}
+        <CallerBreakdown point={p} />
         <Line label="Entrées totales" tone="af-green">{money(p.totalIn)}</Line>
-        {incoming.length > 0 && <details className="af-foot"><summary>Détail des entrées ({incoming.length})</summary><Records entries={incoming} /></details>}
+        {incoming.length > 0 && <details className="af-foot"><summary>Autres encaissements ({incoming.length})</summary><Records entries={incoming} /></details>}
         {late.length > 0 && <details className="af-foot"><summary>Dont tournées antérieures ({late.length})</summary><Records entries={late} /></details>}
       </section>
       <section>
@@ -558,6 +596,7 @@ function Closing({ point: p, go, save }: Actions) {
         <Line label="Colis restants en tournée">{open}</Line>
       </section>
       <section><h3>Caisse du {fr(p.day)}</h3>
+        <CallerBreakdown point={p} />
         <Line label="Entrées réelles">{money(p.totalIn)}</Line>
         <Line label="Sorties, dont M. Nandé">− {money(p.totalOut)}</Line>
         <Line label="Net du jour" tone={p.net < 0 ? 'af-red' : 'af-green'}>{money(p.net)}</Line>
@@ -606,7 +645,7 @@ function Closing({ point: p, go, save }: Actions) {
   </section>
 }
 
-const views = { Livreurs: Drivers, Caisse: Cash, Dettes: Debts, Alertes: Alerts, Clôture: Closing }
+const views = { Livreurs: Drivers, Appelants: CallerPoint, Caisse: Cash, Dettes: Debts, Alertes: Alerts, Clôture: Closing }
 
 function History({ point: p, go }: Pick<Actions, 'point' | 'go'>) {
   return <section className="af-surface af-summary">
@@ -627,36 +666,47 @@ function History({ point: p, go }: Pick<Actions, 'point' | 'go'>) {
   </section>
 }
 
-export default function DailyPoint() {
+export default function DailyPoint({ callersOnly = false }: { callersOnly?: boolean }) {
+  const userId = useAuthStore(s => s.user?.id)
   const [params, setParams] = useSearchParams()
   const [page, setPage] = useState<Page>(() => {
     const date = params.get('date')
-    const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= '2000-01-01' && date <= today()
+    const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= (callersOnly ? '2026-12-19' : '2000-01-01') && date <= today()
       && Number.isFinite(Date.parse(date)) && shift(date, 0) === date
-    return { day: valid ? date : shift(today(), -1), tab: 'Livreurs' }
+    return { day: valid ? date : shift(today(), -1), tab: callersOnly ? 'Appelants' : 'Livreurs' }
   })
   const { day, tab } = page
   const [saving, setSaving] = useState(false)
   const [writeError, setWriteError] = useState('')
   const locked = useRef(false)
   const root = useRef<HTMLDivElement>(null)
-  const { data: point, error, isFetching, refetch } = useQuery({
-    queryKey: ['daily-point', day],
+  const { data, error, isFetching, refetch } = useQuery({
+    queryKey: ['daily-point', userId, callersOnly, day],
     queryFn: async () => {
+      if (callersOnly) {
+        const sheet = await dailyPointApi.callers(day)
+        if (sheet?.day !== day || !Array.isArray(sheet.callers) || typeof sheet.closed !== 'boolean') {
+          throw new Error('Réponse invalide du point des appelants.')
+        }
+        return { sheet, point: null }
+      }
       const data = await dailyPointApi.get(day)
       if (data?.day !== day || !Array.isArray(data.drivers) || !Array.isArray(data.debts)) {
         throw new Error('Réponse invalide du journal de caisse.')
       }
-      return data
+      return { point: data, sheet: null }
     },
     staleTime: 0,
     gcTime: 0,
     retry: 1,
+    refetchInterval: callersOnly ? 60000 : false,
   })
+  const point = data?.point
+  const sheet = data?.sheet
   useEffect(() => {
-    if (!point) return
+    if (!data) return
     root.current?.querySelector('.af-active, .af-paybox')?.scrollIntoView({ block: 'nearest' })
-  }, [page, point])
+  }, [page, data])
 
   function go(next: Tab, options?: Partial<Page>) {
     setWriteError('')
@@ -695,7 +745,8 @@ export default function DailyPoint() {
   const View = views[tab]
   const pending = point?.debts.filter(d => d.left > 0).length ?? 0
   const alerts = pending + (point ? alertsFor(point).length : 0)
-  const maxDate = point?.today || today()
+  const maxDate = point?.today || sheet?.today || today()
+  const minDate = callersOnly ? sheet?.trackingFrom ?? '2026-12-19' : '2000-01-01'
   const historical = !!point && day < point.trackingFrom
   const busy = saving || isFetching
   return <div id="af-point" lang="fr" ref={root} aria-busy={busy}>
@@ -703,17 +754,20 @@ export default function DailyPoint() {
       <header className="af-top">
         <div><h1>Point journalier</h1>
           <div className="af-muted" id="af-description">
+            {sheet && !error && <>Encaissements des appelants
+              <span className={'af-pill ' + (sheet.closed ? 'af-done' : 'af-blue')}>{sheet.closed ? 'Clôturée' : 'Ouverte'}</span>
+            </>}
             {point && !error && <>
-              {historical ? 'Historique des livraisons' : <DriverCount point={point} />}
+              {historical ? 'Historique des livraisons' : tab === 'Appelants' ? 'Encaissements des appelants' : <DriverCount point={point} />}
               <span className={'af-pill ' + (point.closure ? 'af-done' : 'af-blue')}>{historical ? 'Lecture seule' : point.closure ? 'Clôturée' : 'Ouverte'}</span>
             </>}
           </div>
         </div>
         <div className="af-tools">
           <div className="af-date">
-            <button aria-label="Jour précédent" disabled={saving || day <= '2000-01-01'} onClick={() => go(tab, { day: shift(day, -1) })}><ChevronLeft size={17} /></button>
+            <button aria-label="Jour précédent" disabled={saving || day <= minDate} onClick={() => go(tab, { day: shift(day, -1) })}><ChevronLeft size={17} /></button>
             <label><Calendar size={16} />{fr(day)}
-              <input type="date" aria-label="Date du point" value={day} min="2000-01-01" max={maxDate} disabled={saving}
+              <input type="date" aria-label="Date du point" value={day} min={minDate} max={maxDate} disabled={saving}
                 onChange={e => { if (e.target.value && e.target.validity.valid) go(tab, { day: e.target.value }) }} />
             </label>
             <button aria-label="Jour suivant" disabled={saving || day >= maxDate} onClick={() => go(tab, { day: shift(day, 1) })}><ChevronRight size={17} /></button>
@@ -725,7 +779,17 @@ export default function DailyPoint() {
       {error ? <div className="af-empty" role="alert">
         {messageFor(error, 'Impossible de charger le point journalier.')}
         <button disabled={busy} onClick={() => refetch()}>Réessayer</button>
-      </div> : !point ? <div className="af-empty" role="status">Chargement du point…</div>
+      </div> : sheet ? <>
+        <CallerMetrics callers={sheet.callers} />
+        {writeError && <div className="af-note af-watch" role="alert">{writeError}</div>}
+        <fieldset className="af-surface" disabled={busy}>
+          <div className="af-total"><h2>Appelants · {fr(day)}</h2>
+            {sheet.closed && <small>Journée clôturée · Consultation uniquement</small>}
+          </div>
+          <DailyCallers key={day} day={day} callers={sheet.callers} canWrite={!sheet.closed} save={save} />
+        </fieldset>
+        <div id="af-info" role="status">{saving ? 'Enregistrement…' : 'Montants en FCFA · Heure d’Abidjan'}</div>
+      </> : !point ? <div className="af-empty" role="status">Chargement du point…</div>
         : historical ? <History key={day} point={point} go={go} /> : <>
         <Metrics point={point} tab={tab} />
         {writeError && <div className="af-note af-watch" role="alert">{writeError}</div>}

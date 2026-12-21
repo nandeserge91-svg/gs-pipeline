@@ -26,6 +26,20 @@ export interface DailyEntry {
   actor: string
   createdAt: string
 }
+export interface DailyCaller {
+  id: number
+  name: string
+  active: boolean
+  amount: number
+  history: {id: number; amount: number; actor: string; createdAt: string}[]
+}
+interface CallerSheet {
+  day: string
+  today: string
+  trackingFrom: string
+  closed: boolean
+  callers: DailyCaller[]
+}
 export interface DailyDriver {
   id: number
   name: string
@@ -62,6 +76,8 @@ export interface DailyPoint {
   trackingFrom: string
   revision: string
   drivers: DailyDriver[]
+  callers: DailyCaller[]
+  callerTotal: number
   due: number
   paid: number
   left: number
@@ -89,7 +105,14 @@ export interface NewEntry {
 const path = '/accounting/daily-point'
 export const dailyPointApi = {
   async get(day: string): Promise<DailyPoint> {
-    return (await api.get(path, {params: {day}})).data
+    const {data} = await api.get<DailyPoint>(path, {params: {day}})
+    return {...data, callers: data.callers ?? [], callerTotal: data.callerTotal ?? 0}
+  },
+  async callers(day: string): Promise<CallerSheet> {
+    return (await api.get(path + '/callers', {params: {day}})).data
+  },
+  async setCaller(entry: {day: string; callerId: number; previousId: number | null; amount: number}): Promise<void> {
+    await api.post(path + '/callers', {...entry, requestId: crypto.randomUUID()})
   },
   async add(entry: NewEntry): Promise<void> {
     await api.post(path + '/entries', {...entry, requestId: crypto.randomUUID()})

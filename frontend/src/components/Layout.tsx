@@ -75,6 +75,7 @@ export default function Layout({ children }: LayoutProps) {
           { icon: Zap, label: 'Expéditions & EXPRESS', path: '/gestionnaire/expeditions' },
           { icon: Bell, label: 'EXPRESS - En agence', path: '/gestionnaire/express-agence' },
           { icon: Warehouse, label: 'Gestion des tournées', path: '/gestionnaire/tournees' },
+          { icon: ClipboardCheck, label: 'Point journalier', path: '/gestionnaire/point-journalier' },
           { icon: Truck, label: 'Livraisons', path: '/gestionnaire/deliveries' },
           { icon: Package, label: 'Livraisons en Cours', path: '/gestionnaire/livraisons-en-cours' },
           { icon: Users, label: 'Utilisateurs', path: '/gestionnaire/users' },

@@ -10,7 +10,8 @@ const kinds = [...driverKinds, ...outflows, 'UTB', 'INCOME'];
 const trackingFrom = '2026-12-19';
 const revision = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const sum = (rows, get) => rows.reduce((total, item) => total + get(item), 0);
-const actorInfo = user => ({ actorId: user.id, actor: (user.prenom + ' ' + user.nom).trim() });
+const fullName = user => (user.prenom + ' ' + user.nom).trim();
+const actorInfo = user => ({ actorId: user.id, actor: fullName(user) });
 
 export class DailyPointError extends Error {
   constructor(message, status = 400) {
@@ -47,7 +48,7 @@ function checkRevision(input, current) {
 }
 
 // Ne jamais affecter un surplus d'un livreur à la dette d'un autre.
-export function calculatePoint(day, sources, entries) {
+export function calculatePoint(day, sources, entries, callers = []) {
   const drivers = new Map(sources.map(row => [row.id, { ...row, warnings: [...row.warnings], entries: [] }]));
   for (const e of entries) {
     if (e.day !== day || e.driverId == null) continue;
@@ -74,20 +75,46 @@ export function calculatePoint(day, sources, entries) {
   // Les acomptes préexistants n'ont pas de date d'encaissement fiable. Seules
   // les entrées datées de ce journal alimentent la caisse de cette journée.
   const cash = entries.filter(e => e.booked === day && e.kind !== 'DEDUCTION');
-  const totalIn = sum(cash, e => outflows.includes(e.kind) ? 0 : e.value);
+  // Les totaux des appelants sont saisis à part. Ne pas reprendre les montants
+  // des commandes, qui peuvent inclure le solde payé au retrait en agence.
+  const callerTotal = sum(callers, c => c.amount);
+  const totalIn = sum(cash, e => outflows.includes(e.kind) ? 0 : e.value) + callerTotal;
   const totalOut = sum(cash, e => outflows.includes(e.kind) ? e.value : 0);
   const point = {
     day, drivers: rows, due: sum(rows, r => r.due), paid: sum(rows, r => r.paid),
     left: sum(rows, r => Math.max(0, r.left)), excess: sum(rows, r => Math.max(0, -r.left)),
-    cash, totalIn, totalOut, net: totalIn - totalOut, warnings: [],
+    callers, callerTotal, cash, totalIn, totalOut, net: totalIn - totalOut, warnings: [],
   };
-  requireValid([point.due, point.paid, point.left, point.excess, totalIn, totalOut, point.net]
+  requireValid([point.due, point.paid, point.left, point.excess, callerTotal, totalIn, totalOut, point.net]
     .every(Number.isSafeInteger), 'Un montant est hors limites. Vérifiez les commandes.');
-  return { ...point, revision: revision(point) };
+  // L'ajout d'un compte sans saisie ne change pas la révision financière.
+  return { ...point, revision: revision({ ...point, callers: callers.filter(c => c.history?.length || c.amount) }) };
 }
 
 function publicEntry({ requestId, actorId, beforeClose, ...e }) {
   return { ...e, createdAt: e.createdAt.toISOString() };
+}
+
+async function loadDailyCallers(tx, day) {
+  const users = await tx.user.findMany({
+    where: { role: 'APPELANT', actif: true },
+    select: { id: true, nom: true, prenom: true },
+    orderBy: [{ prenom: 'asc' }, { nom: 'asc' }, { id: 'asc' }],
+  });
+  const rows = new Map(users.map(u => [u.id, {
+    id: u.id, name: fullName(u), active: true, amount: 0, history: [],
+  }]));
+  const versions = await tx.dailyCallerTotal.findMany({ where: { day }, orderBy: { id: 'desc' } });
+  for (const { id, callerId, callerName, amount, actor, createdAt } of versions) {
+    // Un changement de rôle ou la désactivation d'un compte ne retire pas sa recette.
+    if (!rows.has(callerId)) rows.set(callerId, {
+      id: callerId, name: callerName, active: false, history: [],
+    });
+    const row = rows.get(callerId);
+    if (!row.history.length) row.amount = amount;
+    row.history.push({ id, amount, actor, createdAt: createdAt.toISOString() });
+  }
+  return [...rows.values()];
 }
 
 async function openPoint(tx, day) {
@@ -109,7 +136,7 @@ async function openPoint(tx, day) {
   const entries = await tx.dailyEntry.findMany({
     where: { OR: [{ booked: day }, { day }] }, orderBy: { id: 'asc' },
   });
-  return calculatePoint(day, drivers, entries.map(publicEntry));
+  return calculatePoint(day, drivers, entries.map(publicEntry), await loadDailyCallers(tx, day));
 }
 
 // Les livraisons confirmées après clôture restent dues sur la tournée initiale.
@@ -212,6 +239,7 @@ export async function readDailyPoint(tx, day, today) {
   }
   return {
     ...point, today, trackingFrom, warnings,
+    callers: point.callers ?? [], callerTotal: point.callerTotal ?? 0,
     closure: closed ? {
       note: closed.note, actor: closed.actor, createdAt: closed.createdAt, verified: Number(closed.verified),
     } : null,
@@ -220,16 +248,59 @@ export async function readDailyPoint(tx, day, today) {
   };
 }
 
+function validateRequestId(requestId) {
+  requireValid(typeof requestId === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId),
+    'Identifiant de saisie manquant ou incorrect.');
+}
+
+const validId = id => Number.isInteger(id) && id > 0 && id <= 2147483647;
+
+// La gestionnaire reçoit uniquement les montants des appelants, même après clôture.
+export async function readCallerSheet(tx, day, today) {
+  validateTrackedDay(day, today);
+  const closed = await tx.dailyClosure.findUnique({ where: { day }, select: { snapshot: true } });
+  const callers = closed ? closed.snapshot.callers ?? [] : await loadDailyCallers(tx, day);
+  return { day, today, trackingFrom, callers, closed: !!closed };
+}
+
+export async function saveCallerTotal(tx, input, user, today) {
+  const { day, callerId, amount, previousId, requestId } = input;
+  validateTrackedDay(day, today);
+  validateRequestId(requestId);
+  requireValid(validId(callerId) && (previousId === null || validId(previousId)), 'Appelant ou version incorrecte.');
+  requireValid(Number.isInteger(amount) && amount >= 0 && amount <= 999999999,
+    'Saisissez un montant entier de 0 à 999 999 999 FCFA.');
+  const data = { day, callerId, amount, previousId, requestId: requestId.toLowerCase() };
+  const old = await tx.dailyCallerTotal.findUnique({ where: { requestId: data.requestId } });
+  if (old) {
+    requireValid(old.actorId === user.id && Object.keys(data).every(key => old[key] === data[key]),
+      'Cette référence correspond déjà à une autre saisie.', 409);
+    return { id: old.id };
+  }
+  const closed = await tx.dailyClosure.findUnique({ where: { day }, select: { day: true } });
+  requireValid(!closed, 'La caisse de cette journée est clôturée.', 409);
+  const caller = await tx.user.findUnique({
+    where: { id: callerId }, select: { nom: true, prenom: true, actif: true, role: true },
+  });
+  requireValid(caller?.actif && caller.role === 'APPELANT', 'Sélectionnez un appelant actif.');
+  const latest = await tx.dailyCallerTotal.findFirst({
+    where: { day, callerId }, orderBy: { id: 'desc' }, select: { id: true },
+  });
+  requireValid(previousId === (latest?.id ?? null), 'Le total de cet appelant a changé. Vérifiez la dernière saisie.', 409);
+  return tx.dailyCallerTotal.create({
+    data: { ...data, callerName: fullName(caller), ...actorInfo(user) }, select: { id: true },
+  });
+}
+
 function validatedEntry(input, today) {
   const { day, booked, kind, driverId, value, requestId } = input;
   validateTrackedDay(day, today);
   validateTrackedDay(booked, today);
-  requireValid(typeof requestId === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId),
-    'Identifiant de saisie manquant ou incorrect.');
+  validateRequestId(requestId);
   requireValid(kinds.includes(kind), 'Nature de l’écriture inconnue.');
   requireValid(driverKinds.includes(kind)
-    ? Number.isSafeInteger(driverId) && driverId > 0 && driverId <= 2147483647
+    ? validId(driverId)
     : driverId == null, 'Livreur invalide pour cette opération.');
   requireValid(booked === day || (['RECEIPT', 'DIRECT'].includes(kind) && booked > day), 'Date de réception incorrecte.');
   requireValid(Number.isSafeInteger(value) && value >= 1 && value <= 999999999,

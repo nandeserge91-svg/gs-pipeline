@@ -14,6 +14,7 @@ import Attendance from './Attendance';
 import RDV from '../appelant/RDV';
 import Tournees from '../stock/Tournees';
 import LiveraisonEnCours from '../stock/LiveraisonEnCours';
+import DailyPoint from '../admin/DailyPoint';
 
 export default function GestionnaireDashboard() {
   return (
@@ -26,6 +27,7 @@ export default function GestionnaireDashboard() {
       <Route path="expeditions" element={<ExpeditionsExpress />} />
       <Route path="express-agence" element={<ExpressAgence />} />
       <Route path="tournees" element={<Tournees />} />
+      <Route path="point-journalier" element={<DailyPoint callersOnly />} />
       <Route path="deliveries" element={<Deliveries />} />
       <Route path="livraisons-en-cours" element={<LiveraisonEnCours />} />
       <Route path="users" element={<Users />} />
