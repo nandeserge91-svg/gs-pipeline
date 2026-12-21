@@ -31,7 +31,6 @@ export interface DailyDriver {
   name: string
   given: number
   tour?: {given: number; delivered: number; remaining: number}
-  unmatched?: number
   returned: number
   open: number
   deliveries: {id: number; ref: string; product: string; amount: number; prepaid: number; deliveryDay?: string | null; tourDay?: string | null}[]

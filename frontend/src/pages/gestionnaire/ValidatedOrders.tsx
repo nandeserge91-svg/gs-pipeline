@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Search, Edit2, MapPin, MessageSquare, Trash2 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { deliveryApi, usersApi, ordersApi } from '@/lib/api';
+import { invalidateTournees } from '@/lib/tourneeQueries';
 import { formatCurrency, formatDateTime } from '@/utils/statusHelpers';
 import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
 import type { Order } from '@/types';
@@ -41,10 +42,10 @@ export default function ValidatedOrders() {
   const assignMutation = useMutation({
     mutationFn: deliveryApi.assignOrders,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['validated-orders'] });
       setSelectedOrders([]);
       setShowAssignModal(false);
       toast.success('Commandes assignées avec succès');
+      return invalidateTournees(queryClient, 'affectation');
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Erreur lors de l\'assignation');
@@ -97,6 +98,7 @@ export default function ValidatedOrders() {
 
   const handleAssign = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedOrders.length || assignMutation.isPending) return;
     const formData = new FormData(e.currentTarget as HTMLFormElement);
     assignMutation.mutate({
       orderIds: selectedOrders,
@@ -370,11 +372,12 @@ export default function ValidatedOrders() {
                 />
               </div>
               <div className="flex gap-2 mt-6">
-                <button type="submit" className="btn btn-primary flex-1">
-                  Assigner
+                <button type="submit" className="btn btn-primary flex-1" disabled={!selectedOrders.length || assignMutation.isPending}>
+                  {assignMutation.isPending ? 'Assignation…' : 'Assigner'}
                 </button>
                 <button
                   type="button"
+                  disabled={assignMutation.isPending}
                   onClick={() => setShowAssignModal(false)}
                   className="btn btn-secondary flex-1"
                 >

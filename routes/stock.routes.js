@@ -129,7 +129,9 @@ router.get('/tournees', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK')
       };
     });
 
-    res.json({ tournees: tourneesWithStats });
+    // Les listes vidées par les retraits restent dans l'historique du stock
+    // sans figurer comme des assignations en cours chez l'ancien livreur.
+    res.json({ tournees: tourneesWithStats.filter(t => t.stats.totalOrders > 0) });
   } catch (error) {
     console.error('Erreur récupération tournées:', error);
     res.status(500).json({ error: 'Erreur lors de la récupération des tournées.' });
@@ -525,12 +527,11 @@ router.post('/orders/return-to-store', authorize('ADMIN', 'GESTIONNAIRE', 'GESTI
         });
         if (!tourneeStock) continue;
 
-        const deliveryOrders = ordersPourComptageTournee(await tx.order.findMany({
-          where: { deliveryListId }
-        }));
-        const colisLivres = deliveryOrders.filter((order) => order.status === 'LIVREE').length;
+        const { orders: deliveryOrders, delivered: colisLivres, given: colisRemis } = tourneeCounts({
+          orders: await tx.order.findMany({ where: { deliveryListId }, select: { status: true } }),
+          tourneeStock
+        });
         const colisRetour = deliveryOrders.filter((order) => order.status === 'RETOURNE').length;
-        const colisRemis = tourneeStock.colisRemis || deliveryOrders.length;
         const retourComplet = colisRetour >= Math.max(0, colisRemis - colisLivres);
 
         await tx.tourneeStock.update({
@@ -585,11 +586,7 @@ router.post('/tournees/:id/confirm-retour', authorize('ADMIN', 'GESTIONNAIRE', '
       return res.status(404).json({ error: 'Tournée non trouvée.' });
     }
 
-    const ordresTournee = ordersPourComptageTournee(deliveryList.orders);
-
-    // Calculer les colis livrés
-    const colisLivres = ordresTournee.filter(o => o.status === 'LIVREE').length;
-    const colisRemis = deliveryList.tourneeStock?.colisRemis || ordresTournee.length;
+    const { delivered: colisLivres, given: colisRemis } = tourneeCounts(deliveryList);
     const ecart = colisRemis - (colisLivres + parseInt(colisRetour));
 
     // Transaction pour tout traiter ensemble

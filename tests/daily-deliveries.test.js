@@ -130,19 +130,36 @@ test('aucun reliquat négatif ni compensation entre tournées, même en cas de r
   assert.match(row.warnings.join(), /0 colis confirmés/);
 });
 
-test('remises détachées à part, listes mixtes dans les compteurs sans ajouter de créance', async () => {
+test('une remise sans colis rattaché ne crée ni ligne, ni alerte, ni créance', async () => {
   const [row] = await loadDailyDrivers(database([
     handover(1, [delivered(1)]),
     handover(2, [], { colisRemis: 3 }),
     handover(3, [order(3), order(4, { deliveryType: 'EXPRESS' })]),
     handover(4, []),
   ]), day);
-  assert.equal(row.unmatched, 3);
-  assert.equal(row.warnings.length, 1);
+  assert.deepEqual(row.warnings, []);
   assert.equal(row.given, 3);
   assert.equal(row.open, 2);
   assert.equal(row.deliveries.length, 1);
-  assert.equal((await loadDailyDrivers(database([handover(5, [])]), day))[0].warnings.length, 0);
+  assert.deepEqual(await loadDailyDrivers(database([
+    handover(5, [], { colisRemis: 3 }),
+    handover(6, [order(6, { status: 'VALIDEE' }), order(7, { status: 'ANNULEE' })])
+  ]), day), []);
+});
+
+test('après un retrait partiel, seule la nouvelle tournée compte le colis réaffecté', async () => {
+  const first = handover(1, [delivered(1), order(2)], { colisRemis: 3 });
+  const second = handover(2, [delivered(3, { delivererId: other.id })]);
+  second.deliveryList.deliverer = other;
+  const [a, b] = await loadDailyDrivers(database([first, second]), day);
+  assert.deepEqual(a.tour, { given: 2, delivered: 1, remaining: 1 });
+  assert.deepEqual(b.tour, { given: 1, delivered: 1, remaining: 0 });
+  assert.deepEqual(a.deliveries.map(o => o.id), [1]);
+  assert.deepEqual(b.deliveries.map(o => o.id), [3]);
+  assert.deepEqual([...a.warnings, ...b.warnings], []);
+  const returned = { ...first, colisRetourConfirme: true, colisRetourAt: late, colisRetour: 1 };
+  const [closed] = await loadDailyDrivers(database([returned, second]), day);
+  assert.deepEqual([closed.returned, closed.open, closed.warnings], [1, 0, []]);
 });
 
 test('une seule avance explicite, même avec un solde, et aucun encaissement négatif', async () => {

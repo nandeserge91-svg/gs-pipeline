@@ -32,8 +32,7 @@ export function deliveryLine(order, warnings) {
   };
 }
 
-function countTour(list, driver) {
-  const { orders, given, delivered, remaining } = tourneeCounts(list);
+function countTour(list, driver, { orders, given, delivered, remaining }) {
   driver.tour ??= { given: 0, delivered: 0, remaining: 0 };
   driver.tour.given += given;
   driver.tour.delivered += delivered;
@@ -48,14 +47,10 @@ function countTour(list, driver) {
     if (given) warn(`${given} colis affectés sans remise confirmée par le stock.`);
     return;
   }
-  if (stock.colisRemis > given) {
-    const difference = stock.colisRemis - given;
-    driver.unmatched = (driver.unmatched || 0) + difference;
-    warn(`${difference} colis hors total après retrait des commandes sans rattachement actif.`);
-  } else if (stock.colisRemis < orders.length) {
+  // La remise initiale peut dépasser l'effectif actuel après un retrait.
+  if (stock.colisRemis < orders.length) {
     warn(`${stock.colisRemis} colis confirmés pour ${orders.length} commandes rattachées.`);
   }
-  if (!orders.length) return;
   let declared = 0, received = 0, automaticClosure = false;
   for (const order of orders) {
     if (order.delivererId !== driver.id && !(order.status === 'LIVREE' && order.deliveryType === 'LOCAL')) {
@@ -115,14 +110,18 @@ export async function loadDailyDrivers(tx, day) {
   for (const list of new Map(lists.map(row => [row.id, row])).values()) {
     const user = list.deliverer;
     if (!user) continue;
+    // Une commande n'appartient qu'à sa liste actuelle. La fiche de stock
+    // d'une liste vidée ne crée ni ligne livreur ni alerte de remise.
+    const counts = tourneeCounts(list);
+    if (!counts.orders.length) continue;
     if (!drivers.has(user.id)) drivers.set(user.id, {
       id: user.id, name: `${user.prenom} ${user.nom}`.trim(),
       given: 0, returned: 0, open: 0, deliveries: [], warnings: []
     });
     const driver = drivers.get(user.id);
-    countTour(list, driver);
+    countTour(list, driver, counts);
     const stock = list.tourneeStock;
-    for (const order of list.orders) {
+    for (const order of counts.orders) {
       if (order.deliveryType !== 'LOCAL' || order.status !== 'LIVREE') continue;
       if (user.role !== 'LIVREUR' || order.delivererId !== driver.id) {
         driver.warnings.push(`${order.orderReference} — livreur absent ou incompatible avec la tournée, montant exclu.`);

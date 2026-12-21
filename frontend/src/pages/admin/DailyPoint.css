@@ -212,6 +212,15 @@
 #af-point .af-note:last-child {margin-bottom:0}
 #af-point :focus-visible {outline:2px solid var(--af-blue); outline-offset:3px}
 #af-point .af-pay, #af-point .af-drawer {overflow-wrap:anywhere}
+#af-point .af-quick {margin:12px 0; padding:14px; border:1px solid var(--af-line); border-radius:12px; background:var(--af-panel)}
+#af-point .af-quick .af-foot {justify-content:flex-start}
+#af-point .af-quick .af-foot:first-child {margin-top:0}
+#af-point .af-quick .af-foot input {font-size:16px; font-weight:600}
+#af-point .af-quick .af-foot strong {margin-left:auto}
+#af-point .af-quick-links {display:flex; align-items:center; gap:2px 16px; flex-wrap:wrap; margin-top:8px; font-size:12px; color:var(--af-muted)}
+#af-point .af-quick-links:empty {display:none}
+#af-point .af-quick-links span {margin-right:auto}
+#af-point .af-quick-links button {min-height:32px; border:0; color:var(--af-blue); padding:4px 0; font-size:12.5px; white-space:normal}
 @container afbox (max-width:565px) {
  #af-point .af-logistics {grid-template-columns:1fr 1fr; gap:6px; margin-bottom:12px}
  #af-point .af-logistics>div {padding:8px 10px}
@@ -223,6 +232,10 @@
  #af-point .af-table .af-record td:last-child {padding-right:0}
  #af-point .af-form, #af-point .af-finalize .af-form, #af-point .af-grid {grid-template-columns:minmax(0,1fr)}
  #af-point .af-foot label {max-width:none}
+ #af-point .af-quick .af-foot label, #af-point .af-quick-links span {flex-basis:100%}
+ #af-point .af-quick .af-foot strong {margin-left:0}
+ #af-point .af-quick .af-foot {justify-content:space-between}
+ #af-point .af-quick-links button {min-height:39px}
  #af-point nav {display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:0 5px}
  #af-point nav button {grid-column:span 2}
  #af-point nav button:nth-child(n+4) {grid-column:span 3}

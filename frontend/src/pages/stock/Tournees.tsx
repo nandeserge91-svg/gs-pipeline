@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Package, CheckCircle, Truck, Calendar, Search, Filter, User, Clock, AlertTriangle, AlertCircle, BellRing, X, Sparkles } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { api } from '@/lib/api';
+import { invalidateTournees } from '@/lib/tourneeQueries';
 import { formatCurrency, formatDate, getStatusLabel, getStatusColor } from '@/utils/statusHelpers';
 import { useAuthStore } from '@/store/authStore';
 import DelivererNote from '@/components/ui/DelivererNote';
@@ -92,7 +93,7 @@ export default function Tournees() {
   const [dateFin, setDateFin] = useState(today);
   const [selectedTournee, setSelectedTournee] = useState<any>(null);
   const [colisRemis, setColisRemis] = useState('');
-  const [colisRetour, setColisRetour] = useState('');
+  const [retourSaisi, setRetourSaisi] = useState<string | null>(null);
   const [ecartMotif, setEcartMotif] = useState('');
   const [modalType, setModalType] = useState<'remise' | 'retour' | 'detail' | null>(null);
   const [raisonsRetour, setRaisonsRetour] = useState<Record<number, string>>({});
@@ -165,7 +166,7 @@ export default function Tournees() {
     },
   });
 
-  const { data: tourneeDetail } = useQuery({
+  const { data: tourneeDetail, isFetching: loadingDetail, isError: detailFailed } = useQuery({
     queryKey: ['stock-tournee-detail', selectedTournee?.id],
     queryFn: async () => {
       if (!selectedTournee) return null;
@@ -173,7 +174,17 @@ export default function Tournees() {
       return data;
     },
     enabled: !!selectedTournee,
+    staleTime: 0,
   });
+
+  // Le détail renvoie les compteurs des colis encore rattachés à la tournée.
+  // Le magasin confirme un total, retours partiels déjà enregistrés compris.
+  const detailReady = !!tourneeDetail?.stats && !loadingDetail && !detailFailed;
+  const remisActuels = tourneeDetail?.stats?.colisRemis ?? 0;
+  const livresActuels = tourneeDetail?.stats?.colisLivres ?? 0;
+  const retourAttendu = Math.max(0, remisActuels - livresActuels);
+  const colisRetour = retourSaisi ?? (detailReady ? String(retourAttendu) : '');
+  const ecartRetour = remisActuels - livresActuels - Number(colisRetour);
 
   // Liste unique des livreurs pour le filtre
   const deliverers = useMemo(() => {
@@ -381,11 +392,11 @@ export default function Tournees() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['stock-tournees'] });
       setModalType(null);
       setSelectedTournee(null);
       setColisRemis('');
       toast.success('Remise de colis confirmée');
+      return invalidateTournees(queryClient, 'remise');
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Erreur lors de la confirmation');
@@ -404,10 +415,10 @@ export default function Tournees() {
       return data;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['stock-tournees'] });
       setCompactRemiseConfirmationOpen(false);
       setSelectedCompactGroup(null);
       toast.success(data.message || 'Remise des colis confirmée');
+      return invalidateTournees(queryClient, 'remise');
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Erreur lors de la confirmation de la remise');
@@ -434,16 +445,13 @@ export default function Tournees() {
       return data;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['stock-tournees'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-stats'] });
-      queryClient.invalidateQueries({ queryKey: ['returned-orders'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-unreturned-alerts'] });
       setModalType(null);
       setSelectedTournee(null);
-      setColisRetour('');
+      setRetourSaisi(null);
       setEcartMotif('');
       setRaisonsRetour({});
       toast.success(data.message || 'Retour confirmé et stock mis à jour');
+      return invalidateTournees(queryClient, 'retour');
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Erreur lors de la confirmation');
@@ -456,12 +464,13 @@ export default function Tournees() {
       return data;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['stock-tournees'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-tournee-detail'] });
-      queryClient.invalidateQueries({ queryKey: ['validated-orders'] });
-      queryClient.invalidateQueries({ queryKey: ['validated-orders-count'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-unreturned-alerts'] });
+      setModalType(null);
+      setSelectedTournee(null);
+      setSelectedCompactGroup(null);
+      setCompactRemiseConfirmationOpen(false);
+      setSelectedRefusedOrderIds([]);
       toast.success(data.message || 'Commande retournée dans "Commandes validées".');
+      return invalidateTournees(queryClient, 'affectation');
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Erreur lors du retour de la commande');
@@ -474,14 +483,10 @@ export default function Tournees() {
       return data;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['stock-tournees'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-tournee-detail'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-stats'] });
-      queryClient.invalidateQueries({ queryKey: ['returned-orders'] });
-      queryClient.invalidateQueries({ queryKey: ['stock-unreturned-alerts'] });
       setSelectedRefusedOrderIds([]);
       setSelectedCompactGroup(null);
       toast.success(data.message || 'Retour en magasin enregistré.');
+      return invalidateTournees(queryClient, 'retour');
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || 'Erreur lors du retour en magasin');
@@ -500,12 +505,13 @@ export default function Tournees() {
   };
 
   const handleConfirmRetour = () => {
-    if (!selectedTournee || !colisRetour) return;
-    
-    const ecartCalcule = (selectedTournee.stats.colisRemis || selectedTournee.stats.totalOrders) - 
-                          (selectedTournee.stats.livrees + parseInt(colisRetour));
-    
-    if (ecartCalcule !== 0 && !ecartMotif) {
+    if (!selectedTournee || !detailReady || !colisRetour || confirmRetourMutation.isPending) return;
+    if (!Number.isSafeInteger(Number(colisRetour)) || Number(colisRetour) < 0) {
+      toast.error('Le nombre de colis retournés doit être un entier positif ou nul.');
+      return;
+    }
+
+    if (ecartRetour !== 0 && !ecartMotif.trim()) {
       toast.error('Veuillez expliquer l\'écart de colis');
       return;
     }
@@ -523,8 +529,8 @@ export default function Tournees() {
 
     confirmRetourMutation.mutate({
       tourneeId: selectedTournee.id,
-      colisRetour,
-      ecartMotif: ecartCalcule !== 0 ? ecartMotif : null,
+      colisRetour: Number(colisRetour),
+      ecartMotif: ecartRetour !== 0 ? ecartMotif.trim() : null,
       raisonsRetour
     });
   };
@@ -537,10 +543,10 @@ export default function Tournees() {
 
   const openRetourModal = (tournee: any) => {
     setSelectedTournee(tournee);
-    const colisNonLivres = tournee.stats.totalOrders - tournee.stats.livrees;
-    setColisRetour(colisNonLivres.toString());
+    setRetourSaisi(null);
+    setEcartMotif('');
     setRaisonsRetour({});
-    setTimeout(() => setModalType('retour'), 100);
+    setModalType('retour');
   };
 
   const setRaisonForOrder = (orderId: number, raison: string) => {
@@ -990,7 +996,7 @@ export default function Tournees() {
       </div>
 
       {/* Liste des tournées */}
-      {isLoading ? (
+      {isLoading || returnToValidatedMutation.isPending ? (
         <div className="flex justify-center py-12">
           <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary-600"></div>
         </div>
@@ -1634,19 +1640,21 @@ export default function Tournees() {
               </p>
             </div>
 
-            <div className="mb-6 space-y-3">
+            {detailFailed && <p role="alert" className="mb-3 text-red-700">Impossible de vérifier les colis. Fermez cette fenêtre et réessayez.</p>}
+            {loadingDetail && <p role="status" className="mb-3 text-gray-600">Vérification des colis rattachés…</p>}
+            {detailReady && <div className="mb-6 space-y-3">
               <div className="flex justify-between items-center p-3 bg-gray-50 rounded-lg">
-                <span className="text-sm text-gray-700">Colis remis:</span>
-                <span className="font-semibold text-gray-900">{selectedTournee.stats.colisRemis || selectedTournee.stats.totalOrders}</span>
+                <span className="text-sm text-gray-700">Colis remis encore rattachés</span>
+                <span className="font-semibold text-gray-900">{remisActuels}</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-green-50 rounded-lg">
                 <span className="text-sm text-gray-700">Colis livrés:</span>
-                <span className="font-semibold text-green-600">{selectedTournee.stats.livrees}</span>
+                <span className="font-semibold text-green-600">{livresActuels}</span>
               </div>
               <div className="flex justify-between items-center p-3 bg-orange-50 rounded-lg">
                 <span className="text-sm text-gray-700">Colis retournés attendus:</span>
                 <span className="font-semibold text-orange-600">
-                  {(selectedTournee.stats.colisRemis || selectedTournee.stats.totalOrders) - selectedTournee.stats.livrees}
+                  {retourAttendu}
                 </span>
               </div>
 
@@ -1693,7 +1701,7 @@ export default function Tournees() {
                   )}
                 </div>
               </div>
-            </div>
+            </div>}
 
             <div className="mb-6">
               <label className="block text-sm font-medium text-gray-700 mb-2">
@@ -1702,22 +1710,22 @@ export default function Tournees() {
               <input
                 type="number"
                 value={colisRetour}
-                onChange={(e) => setColisRetour(e.target.value)}
+                onChange={(e) => setRetourSaisi(e.target.value)}
+                disabled={!detailReady || confirmRetourMutation.isPending}
                 className="input"
                 min="0"
                 required
               />
               <p className="text-xs text-gray-500 mt-1">
-                Confirmez le nombre de colis physiquement retournés par le livreur
+                Incluez les retours partiels déjà reçus pour cette tournée.
               </p>
             </div>
 
             {/* Calcul automatique de l'écart */}
-            {colisRetour && (
+            {detailReady && colisRetour && (
               <div className="mb-6">
                 {(() => {
-                  const ecart = (selectedTournee.stats.colisRemis || selectedTournee.stats.totalOrders) - 
-                                (selectedTournee.stats.livrees + parseInt(colisRetour));
+                  const ecart = ecartRetour;
                   return ecart !== 0 ? (
                     <div className={`p-4 rounded-lg ${ecart > 0 ? 'bg-red-50 border border-red-200' : 'bg-orange-50 border border-orange-200'}`}>
                       <p className="text-sm font-medium text-gray-900 mb-2">
@@ -1747,7 +1755,7 @@ export default function Tournees() {
                 onClick={() => {
                   setModalType(null);
                   setSelectedTournee(null);
-                  setColisRetour('');
+                  setRetourSaisi(null);
                   setEcartMotif('');
                 }}
                 className="btn btn-secondary flex-1"
@@ -1756,7 +1764,7 @@ export default function Tournees() {
               </button>
               <button
                 onClick={handleConfirmRetour}
-                disabled={!colisRetour || confirmRetourMutation.isPending}
+                disabled={!detailReady || !colisRetour || confirmRetourMutation.isPending}
                 className="btn btn-primary flex-1"
               >
                 {confirmRetourMutation.isPending ? 'Confirmation...' : 'Confirmer le retour'}

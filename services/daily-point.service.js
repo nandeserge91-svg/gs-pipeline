@@ -235,9 +235,12 @@ function validatedEntry(input, today) {
   requireValid(Number.isSafeInteger(value) && value >= 1 && value <= 999999999,
     'Saisissez un montant entier positif en FCFA.');
   const isPayment = kind === 'RECEIPT' || kind === 'DIRECT';
-  const receiver = isPayment ? field(input.receiver, 80, true) : '';
-  const mode = isPayment ? field(input.mode, 32, true) : '';
-  requireValid(!isPayment || modes.includes(mode), 'Mode de versement invalide.');
+  // En saisie rapide, le livreur et l'auteur sont déjà identifiés. Ne pas
+  // inventer un mode de paiement ou un bénéficiaire pour compléter la fiche.
+  const detailed = isPayment && (input.receiver !== undefined || input.mode !== undefined);
+  const receiver = detailed ? field(input.receiver, 80, true) : '';
+  const mode = detailed ? field(input.mode, 32, true) : '';
+  requireValid(!detailed || modes.includes(mode), 'Mode de versement invalide.');
   const note = field(input.note, 250, ['DIRECT', 'DEDUCTION', 'INCOME', 'EXPENSE'].includes(kind));
   return { requestId: requestId.toLowerCase(), day, booked, driverId: driverId ?? null, kind, value, receiver, mode, note };
 }

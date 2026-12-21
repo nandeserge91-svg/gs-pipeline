@@ -31,7 +31,6 @@ const shift = (day: string, n: number) => new Date(Date.parse(day) + n * 86_400_
 const debtKey = (d: Debt) => d.day + '-' + d.driverId
 const debtAmount = (d: Debt) => d.initial + (d.supplement ?? 0)
 const total = <T,>(items: T[], value: (item: T) => number) => items.reduce((sum, item) => sum + value(item), 0)
-const driverKinds: EntryKind[] = ['RECEIPT', 'DIRECT', 'DEDUCTION']
 const cashKinds: EntryKind[] = ['SHIPPING', 'NANDE', 'EXPENSE', 'UTB', 'INCOME']
 const outflow = (kind: EntryKind) => ['SHIPPING', 'NANDE', 'EXPENSE'].includes(kind)
 const messageFor = (error: unknown, fallback: string) => {
@@ -176,11 +175,13 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
   const left = debt?.left ?? driver?.left
   const [kind, setKind] = useState<EntryKind>(left === undefined ? 'SHIPPING' : 'RECEIPT')
   const [amount, setAmount] = useState('')
+  const [showNote, setShowNote] = useState(false)
   const [receivedOn, setReceivedOn] = useState(() => p.archives.some(a => a.day === p.today) ? '' : p.today)
   const [error, setError] = useState('')
   const value = Number(amount)
-  const withReceiver = kind === 'RECEIPT' || kind === 'DIRECT'
-  const booked = withReceiver ? receivedOn : day
+  const withReceiver = !!debt
+  const booked = debt ? receivedOn : driver && kind !== 'DEDUCTION' ? p.today : day
+  const closedCash = !!driver && kind !== 'DEDUCTION' && p.archives.some(a => a.day === booked)
   const surplus = left !== undefined && value > left
   const needNote = surplus || ['DIRECT', 'DEDUCTION', 'EXPENSE', 'INCOME'].includes(kind)
   const buttonLabel = debt ? 'Enregistrer le règlement' : kind === 'RECEIPT' ? 'Enregistrer le versement'
@@ -205,6 +206,7 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     const note = String(fields.get('note') || '').trim()
     const receiver = String(fields.get('receiver') || '').trim()
     const mode = String(fields.get('mode') || '')
+    if (closedCash) return setError('La caisse de cette journée est clôturée.')
     if (!Number.isSafeInteger(value) || value < 1 || value > 999999999) return setError('Saisissez un montant entier en FCFA.')
     if (withReceiver && !receiver) return setError('Précisez qui a reçu le paiement.')
     if (needNote && !note) return setError('Précisez le motif de cette écriture.')
@@ -218,17 +220,60 @@ function EntryForm({ point: p, save, driver, debt, done }: EntryProps) {
     if (ok) done()
   }
 
+  if (driver) {
+    const receipt = kind === 'RECEIPT'
+    const choose = (next: 'RECEIPT' | 'DIRECT' | 'DEDUCTION') => {
+      setKind(next)
+      setAmount('')
+      setShowNote(false)
+      setError('')
+    }
+    return <form className="af-pay af-quick" onSubmit={submit} key={kind}>
+      {!receipt && <div className="af-flex">
+        <strong>{entryLabels[kind]}</strong>
+        <button type="button" className="af-link" onClick={() => choose('RECEIPT')}>Retour au versement</button>
+      </div>}
+      {kind === 'DIRECT' && <p className="af-reception">Ce paiement entre en caisse et réduit le dû. Vérifiez qu’il n’est pas déjà prépayé.</p>}
+      {kind === 'DEDUCTION' && <p className="af-reception">Cette déduction réduit le dû sans mouvement de caisse.</p>}
+      {closedCash ? <div className="af-note af-watch">La caisse du {fr(booked)} est clôturée. Aucun encaissement possible sur cette journée.</div> : <>
+        <div className="af-flex af-foot">
+          <label>{kind === 'DEDUCTION' ? 'Montant à déduire' : 'Montant reçu'} (FCFA)
+            <input type="number" inputMode="numeric" min={1} max={receipt ? 999999999 : driver.left}
+              step={1} required autoFocus placeholder="0" value={amount} onChange={e => { setAmount(e.target.value); setError('') }} />
+          </label>
+          {receipt && <button type="button" className="af-link" onClick={() => { setAmount(String(driver.left)); setError('') }}>Tout reçu · {money(driver.left)}</button>}
+          <strong aria-live="polite" className={surplus ? 'af-amber' : value === driver.left ? 'af-green' : ''}>
+            {surplus ? 'Surplus ' + money(value - driver.left) : 'Reste ' + money(driver.left - value)}
+          </strong>
+          <button type="submit" className="af-primary" disabled={!amount}>{buttonLabel}</button>
+        </div>
+        {(needNote || showNote) && <div className="af-flex af-foot">
+          <label>{needNote ? 'Motif obligatoire' : 'Note ou référence'}
+            <input name="note" maxLength={250} required={needNote} placeholder={needNote ? 'Précisez le motif' : 'Facultatif'} />
+          </label>
+        </div>}
+        {error && <div role="alert" className="af-error">{error}</div>}
+      </>}
+      <div className="af-quick-links">
+        {kind !== 'DEDUCTION' && !closedCash && <span>Caisse du {fr(booked)}</span>}
+        {receipt && <>
+          {!needNote && !showNote && !closedCash && <button type="button" onClick={() => setShowNote(true)}>Ajouter une note</button>}
+          {!closedCash && <button type="button" onClick={() => choose('DIRECT')}>Paiement direct du client</button>}
+          <button type="button" onClick={() => choose('DEDUCTION')}>Déduction validée</button>
+        </>}
+      </div>
+    </form>
+  }
+
   return <form className="af-pay" onSubmit={submit}>
     {!debt && <div className="af-flex af-choose">
       <label>Nature de l’écriture
         <select value={kind} onChange={e => { setKind(e.target.value as EntryKind); setAmount(''); setError('') }}>
-          {(driver ? driverKinds : cashKinds).map(k => <option key={k} value={k}>{entryLabels[k]}</option>)}
+          {cashKinds.map(k => <option key={k} value={k}>{entryLabels[k]}</option>)}
         </select>
       </label>
       <span className="af-muted">{fr(day)} · Abidjan</span>
     </div>}
-    {kind === 'DIRECT' && <div className="af-note af-watch af-foot">Ce paiement entre en caisse et réduit le dû du livreur. Vérifiez qu’il ne figure pas déjà dans les montants prépayés.</div>}
-    {kind === 'DEDUCTION' && <div className="af-note af-foot">La déduction réduit le dû du livreur sans mouvement de caisse.</div>}
     <div className="af-form" key={kind}>
       <label>Montant{withReceiver ? ' reçu' : ''} (FCFA)
         <input type="number" inputMode="numeric" min={1} max={debt?.left ?? 999999999} step={1} required placeholder="0" value={amount} onChange={e => setAmount(e.target.value)} />
@@ -270,9 +315,10 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
     </div>
     {d.prepaid > 0 && <div className="af-note af-watch">{money(d.prepaid)} déjà déduits sur les commandes, hors caisse du jour. Ne les saisissez pas à nouveau.</div>}
     {d.warnings.length > 0 && <details className="af-note af-watch" open={page.from === 'Alertes'}>
-      <summary>{d.warnings.length} point{d.warnings.length > 1 && 's' } à vérifier{d.unmatched ? ' · ' + d.unmatched + ' colis hors total' : ''}</summary>
+      <summary>{d.warnings.length} point{d.warnings.length > 1 && 's'} à vérifier</summary>
       {d.warnings.map((w, i) => <div key={i}>{w}</div>)}
     </details>}
+    {!p.closure && d.left > 0 && <EntryForm point={p} save={save} driver={d} done={() => go('Livreurs')} />}
     <details open={page.from === 'Alertes'}>
       <summary>Détail des livraisons et des retours</summary>
       {hasTour(d) && <>
@@ -280,13 +326,11 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
         <Line label="Colis livrés">{tour.delivered}</Line>
         <Line label="Colis restants">{tour.remaining}</Line>
       </>}
-      {!!d.unmatched && <Line label="Remises non rapprochées, hors total" tone="af-amber">{d.unmatched}</Line>}
       <Line label="Retours physiques confirmés au stock">{d.returned}</Line>
       <h3 className="af-foot">Livraisons locales de la tournée du {fr(p.day)} ({d.deliveries.length})</h3>
       <DeliveryLines deliveries={d.deliveries} />
     </details>
     {d.entries.length > 0 && <details open><summary>Écritures de la tournée ({d.entries.length})</summary><Records entries={d.entries} /></details>}
-    {!p.closure && d.left > 0 && <EntryForm point={p} save={save} driver={d} done={() => go('Livreurs')} />}
     {debt && <>
       <Supplement debt={debt} />
       {debt.entries.length > 0 && <details open><summary>Règlements ultérieurs</summary><Records entries={debt.entries} /></details>}
@@ -305,12 +349,7 @@ function Drivers(actions: Actions) {
   const supplements = debts.filter(d => d.lateDeliveries?.length || d.supplement)
   const missing = supplements.filter(item => !p.drivers.some(d => d.id === item.driverId))
   if (!p.drivers.length && !supplements.length) return <div className="af-empty">Aucune tournée ni livraison locale pour le {fr(p.day)}.</div>
-  const unmatched = total(p.drivers, d => d.unmatched || 0)
   return <>
-    {unmatched > 0 && <div className="af-total af-flex">
-      <span className="af-amber">{unmatched} colis hors total des tournées · rattachement à vérifier</span>
-      <button className="af-link" onClick={() => go('Alertes')}>Voir les alertes</button>
-    </div>}
     {p.closure && <div className="af-total af-flex">
       <div>Tableau figé à la clôture du {fr(p.day)}
         {supplements.length > 0 && <strong className="block af-amber">Compléments depuis la clôture + {money(total(supplements, d => d.supplement))}</strong>}
@@ -337,7 +376,7 @@ function Drivers(actions: Actions) {
               <small>{d.deliveries.length} livraison{d.deliveries.length > 1 ? 's locales' : ' locale'}</small>
               {supplement && <small className="af-amber">Après clôture + {money(supplement.supplement)}</small>}
             </div></div></td>
-            <td data-col="Remis">{tour.given}{!!d.unmatched && <small className="block af-amber">{d.unmatched} à vérifier</small>}</td>
+            <td data-col="Remis">{tour.given}</td>
             <td data-col="Livrés">{tour.delivered}</td>
             <td data-col="Restants">{tour.remaining}</td>
             <td data-col="À remettre"><b>{fmt(d.due)}</b></td>
@@ -366,7 +405,7 @@ function Cash({ point: p, save }: Actions) {
   const late = incoming.filter(e => e.booked !== e.day)
   const receivers = new Map<string, number>()
   for (const e of incoming) {
-    const name = e.receiver || entryLabels[e.kind]
+    const name = e.receiver || e.driverName || entryLabels[e.kind]
     receivers.set(name, (receivers.get(name) || 0) + e.value)
   }
   return <>
@@ -456,7 +495,7 @@ function alertsFor(p: Point) {
     const remaining = tourCounts(d).remaining
     if (remaining > 0 || d.warnings.length) {
       const detail = d.warnings.length === 1 ? d.warnings[0] : d.warnings.length > 1
-        ? d.warnings.length + ' points à vérifier' + (d.unmatched ? ' · ' + d.unmatched + ' colis hors total des tournées' : '')
+        ? d.warnings.length + ' points à vérifier'
         : 'Tournées du ' + fr(p.day) + (p.closure ? ' · À la clôture' : ' · Tous types de livraison')
       alerts.push({
         driver: d, detail, button: 'Voir les colis',

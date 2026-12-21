@@ -36,6 +36,7 @@ test('les dates invalides, futures et les saisies incomplètes sont rejetées av
   const base = { ...entry('RECEIPT', 1000, 1), requestId: 'b4d94f14-f18d-4b85-84be-819b600cffac',
     mode: 'Wave', receiver: 'Bureau' };
   for (const fields of [{ value: -1 }, { value: 1.5 }, { value: '1000' }, { receiver: '' }, { mode: 'X' },
+    { receiver: undefined }, { mode: undefined }, { receiver: undefined, mode: undefined, driverId: null },
     { kind: 'DIRECT' }, { kind: 'DEDUCTION' }, { kind: 'NANDE' }, { kind: 'X' }, { booked: '2026-12-16' }]) {
     await assert.rejects(addDailyEntry({}, { ...base, ...fields }, {}, day), invalid);
   }
