@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router-dom';
+import { Navigate, Routes, Route } from 'react-router-dom';
 import Overview from './Overview';
 import Orders from './Orders';
 import MyProcessedOrders from './MyProcessedOrders';
@@ -8,7 +8,6 @@ import PerformanceAppelants from './PerformanceAppelants';
 import ExpeditionsExpress from '../admin/ExpeditionsExpress';
 import ExpressAgence from '../gestionnaire/ExpressAgence';
 import AllOrders from '../admin/Orders';
-import Deliveries from '../gestionnaire/Deliveries';
 import RDV from './RDV';
 
 export default function AppelantDashboard() {
@@ -19,7 +18,7 @@ export default function AppelantDashboard() {
       <Route path="all-orders" element={<AllOrders />} />
       <Route path="expeditions" element={<ExpeditionsExpress />} />
       <Route path="express-agence" element={<ExpressAgence />} />
-      <Route path="deliveries" element={<Deliveries />} />
+      <Route path="deliveries/*" element={<Navigate to="/appelant" replace />} />
       <Route path="rdv" element={<RDV />} />
       <Route path="processed" element={<MyProcessedOrders />} />
       <Route path="database" element={<ClientDatabase />} />

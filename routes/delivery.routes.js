@@ -9,8 +9,8 @@ import { notifyClientsOfDeliveryAssignment } from '../services/delivery-assignme
 
 router.use(authenticate);
 
-// GET /api/delivery/lists - Liste des listes de livraison (Admin/Gestionnaire/Stock/Appelant)
-router.get('/lists', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK', 'APPELANT'), async (req, res) => {
+// GET /api/delivery/lists - Listes de livraison
+router.get('/lists', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK'), async (req, res) => {
   try {
     // 🧹 Nettoyage automatique des photos expirées (silencieux)
     try {

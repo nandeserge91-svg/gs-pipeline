@@ -103,7 +103,6 @@ export default function Layout({ children }: LayoutProps) {
           { icon: ShoppingCart, label: 'Toutes les commandes', path: '/appelant/all-orders' },
           { icon: Zap, label: 'Expéditions & EXPRESS', path: '/appelant/expeditions' },
           { icon: Bell, label: 'EXPRESS - En agence', path: '/appelant/express-agence' },
-          { icon: TrendingUp, label: 'Listes de livraison', path: '/appelant/deliveries' },
           { icon: CheckCircle, label: 'Mes commandes traitées', path: '/appelant/processed' },
           { icon: Database, label: 'Base Clients', path: '/appelant/database' },
           { icon: Eye, label: 'Performance des Appelants', path: '/appelant/supervision' },

@@ -88,7 +88,7 @@ Le serveur démarre sur http://localhost:5000
 
 ### Livraisons
 
-- `GET /api/delivery/lists` - Listes de livraison (Gestionnaire/Admin)
+- `GET /api/delivery/lists` - Listes de livraison (ADMIN, GESTIONNAIRE, GESTIONNAIRE_STOCK)
 - `POST /api/delivery/assign` - Assigner des commandes à un livreur
 - `GET /api/delivery/my-orders` - Commandes du livreur connecté (Livreur)
 - `GET /api/delivery/validated-orders` - Commandes validées en attente (Gestionnaire/Admin)
