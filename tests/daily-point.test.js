@@ -1,11 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calculatePoint, readDailyPoint, addDailyEntry } from '../services/daily-point.service.js';
+import { calculatePoint, readDailyPoint, addDailyEntry, driverReminderAge } from '../services/daily-point.service.js';
 
 const day = '2026-12-20';
 const driver = { id: 1, name: 'Un', given: 1, returned: 0, open: 0, warnings: [],
   deliveries: [{ id: 21, ref: 'A', amount: 11000, prepaid: 1000 }] };
 const entry = (kind, value, driverId = null) => ({ day, booked: day, kind, value, driverId });
+
+test('les relances commencent le lendemain de la tournée, dimanche exclu', () => {
+  const saturday = '2026-12-19';
+  assert.equal(driverReminderAge(saturday, saturday), 0);
+  assert.equal(driverReminderAge(saturday, '2026-12-20'), 0);
+  assert.equal(driverReminderAge(saturday, '2026-12-21'), 1);
+  assert.equal(driverReminderAge('2026-12-20', '2026-12-21'), 1);
+  assert.equal(driverReminderAge('2026-12-18', saturday), 1);
+  assert.equal(driverReminderAge('2026-12-18', '2026-12-20'), 1);
+  assert.equal(driverReminderAge('2026-12-21', '2026-12-22'), 1);
+  assert.equal(driverReminderAge(saturday, '2027-01-02'), 12);
+});
 
 test('les excédents ne compensent pas les dettes et les acomptes ne rentrent pas deux fois en caisse', () => {
   const other = { ...driver, id: 2, name: 'Deux', deliveries: [{ id: 22, amount: 6000, prepaid: 0 }] };

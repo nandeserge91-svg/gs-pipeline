@@ -89,6 +89,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   // Le verrou de test est libéré par $disconnect après le nettoyage.
   await db.$executeRaw`SELECT pg_advisory_lock(210612, 99)`;
   const { default: router } = await import('../routes/daily-point.routes.js');
+  const { readDailyPoint, addDailyEntry } = await import('../services/daily-point.service.js');
   const dates = { in: [day, nextDay] };
   const range = { gte: start, lt: end };
   assert.deepEqual(await Promise.all([
@@ -162,6 +163,23 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.deepEqual((await get(nextDay)).drivers, []);
   assert.ok(initial.revision);
 
+  // La relance dépend du jour réel à Abidjan et de la date de tournée,
+  // même si la livraison a été validée le dimanche.
+  const monday = '2026-12-21';
+  const asOf = (selected, today = monday) =>
+    db.$transaction(tx => readDailyPoint(tx, selected, today), { isolationLevel: 'RepeatableRead' });
+  const overdue = p => p.overdueDrivers.filter(d => d.driverId === driver.id);
+  const expected = (due, paid) => [{
+    day, driverId: driver.id, driverName: source.name, due, paid, left: due - paid, age: 1
+  }];
+  assert.deepEqual(overdue(await asOf(day, nextDay)), []);
+  for (const selected of [day, nextDay, monday]) {
+    const view = await asOf(selected);
+    assert.deepEqual(overdue(view), expected(10000, 0));
+    if (selected !== monday) assert.equal(view.net, 0);
+    if (selected === day) assert.equal(view.revision, initial.revision);
+  }
+
   // Le 19 est ouvert. Les deux encaissements du 20 diminuent le solde de la
   // tournée du 19 sans alimenter sa caisse ni constituer des recouvrements.
   const direct = entry(initial.revision, 'DIRECT', 1000, nextDay);
@@ -171,7 +189,9 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   assert.equal((await add(entry(initial.revision, 'DEDUCTION', 500))).status, 409);
   const afterDirect = await get();
   assert.deepEqual([afterDirect.totalIn, afterDirect.due, afterDirect.left], [0, 9000, 9000]);
+  assert.deepEqual(overdue(await asOf(nextDay)), expected(9000, 0));
   success(await add(entry(afterDirect.revision, 'DEDUCTION', 500)));
+  assert.deepEqual(overdue(await asOf(day)), expected(8500, 0));
   // Les anciens versements détaillés conservent leur date d'encaissement.
   const receipt = entry((await get()).revision, 'RECEIPT', 6500, nextDay);
   success(await add(receipt));
@@ -179,6 +199,16 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   const beforeClose = await get();
   assert.deepEqual([beforeClose.totalIn, beforeClose.paid, beforeClose.left], [0, 6500, 2000]);
   assert.deepEqual(beforeClose.cash, []);
+  assert.deepEqual(overdue(await asOf(monday)), expected(8500, 6500));
+  // Solder dans la transaction, puis retirer uniquement cette écriture fictive
+  // pour conserver le scénario de clôture avec un reste de 2 000.
+  await db.$transaction(async tx => {
+    const payment = await addDailyEntry(tx, entry(beforeClose.revision, 'RECEIPT', 2000, nextDay), admin, monday);
+    const settledOpen = await readDailyPoint(tx, day, monday);
+    assert.equal(settledOpen.left, 0);
+    assert.deepEqual(overdue(settledOpen), []);
+    await tx.dailyEntry.delete({ where: { id: payment.id } });
+  });
   const booked = await get(nextDay);
   assert.deepEqual(booked.drivers, []);
   assert.deepEqual(booked.cash.map(e => [e.kind, e.day, e.booked, e.value]), [
@@ -212,6 +242,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   const frozen = await get();
   assert.equal(frozen.closure.verified, 5500);
   assert.equal(frozen.left, 2000);
+  assert.deepEqual(overdue(frozen), []);
   assert.equal((await add(entry(frozen.revision, 'NANDE', 1))).status, 409);
   assert.equal((await close(frozen.revision, 5500)).status, 409);
   // Une correction de date ne doit ni rouvrir le point, ni créer une seconde dette.
@@ -224,6 +255,12 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     assert.equal(matches.length, 1, 'Une seule dette pour la tournée du 19 et ce livreur.');
     return matches[0];
   };
+  for (const [today, age, businessAge] of [[nextDay, 1, 0], [monday, 2, 1]]) {
+    const view = await asOf(nextDay, today);
+    assert.deepEqual(overdue(view), []);
+    const closedDebt = findDebt(view);
+    assert.deepEqual([closedDebt.age, closedDebt.businessAge, closedDebt.left], [age, businessAge, 2000]);
+  }
   const tomorrow = await get(nextDay);
   assert.equal(tomorrow.net, 7500);
   assert.equal(tomorrow.due, 0);
@@ -243,6 +280,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
   success(await add(lastPayment));
   const settled = await get(nextDay);
   assert.equal(findDebt(settled).left, 0);
+  assert.deepEqual(overdue(await asOf(nextDay)), []);
   assert.equal(findDebt(settled).entries.length, 2);
   assert.deepEqual([settled.totalIn, settled.totalOut, settled.net], [9500, 0, 9500]);
 
@@ -260,6 +298,7 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     return d;
   };
   const reopened = await get(nextDay);
+  assert.deepEqual(overdue(await asOf(day)), []);
   assert.deepEqual(reopened.drivers, []);
   assert.deepEqual(reopened.cash, settled.cash);
   const increased = checkSupplement(reopened, 4500, [1200, 800]);

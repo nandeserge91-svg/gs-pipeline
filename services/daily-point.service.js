@@ -49,6 +49,25 @@ function checkRevision(input, current) {
   requireValid(input.revision === current, 'Le point a changé. Vérifiez les montants actualisés avant de confirmer.', 409);
 }
 
+// Du lendemain de la tournée au jour courant inclus, à minuit à Abidjan.
+export function driverReminderAge(day, today) {
+  const start = startOfAppDay(day);
+  const elapsed = Math.max(0, (startOfAppDay(today) - start) / 86400000);
+  const sundays = Math.floor((start.getUTCDay() + elapsed) / 7);
+  return elapsed - sundays;
+}
+
+function driverAmounts({ deliveries, entries }) {
+  const gross = sum(deliveries, item => item.amount);
+  const prepaid = sum(deliveries, item => item.prepaid);
+  const subtotal = kind => sum(entries, e => e.kind === kind ? e.value : 0);
+  const direct = subtotal('DIRECT');
+  const deduction = subtotal('DEDUCTION');
+  const paid = subtotal('RECEIPT');
+  const due = gross - prepaid - direct - deduction;
+  return { gross, prepaid, direct, deduction, due, paid, left: due - paid };
+}
+
 // Ne jamais affecter un surplus d'un livreur à la dette d'un autre.
 export function calculatePoint(day, sources, entries, callers = []) {
   const drivers = new Map(sources.map(row => [row.id, { ...row, warnings: [...row.warnings], entries: [] }]));
@@ -64,15 +83,9 @@ export function calculatePoint(day, sources, entries, callers = []) {
     drivers.get(e.driverId).entries.push(e);
   }
   const rows = [...drivers.values()].map(d => {
-    const gross = sum(d.deliveries, item => item.amount);
-    const prepaid = sum(d.deliveries, item => item.prepaid);
-    const subtotal = kind => sum(d.entries, e => e.kind === kind ? e.value : 0);
-    const direct = subtotal('DIRECT');
-    const deduction = subtotal('DEDUCTION');
-    const paid = subtotal('RECEIPT');
-    const due = gross - prepaid - direct - deduction;
-    if (due < 0) d.warnings.push('Les acomptes et déductions dépassent les livraisons. Vérifiez les commandes.');
-    return { ...d, gross, prepaid, direct, deduction, due, paid, left: due - paid };
+    const amounts = driverAmounts(d);
+    if (amounts.due < 0) d.warnings.push('Les acomptes et déductions dépassent les livraisons. Vérifiez les commandes.');
+    return { ...d, ...amounts };
   });
   // Les acomptes préexistants n'ont pas de date d'encaissement fiable. Seules
   // les entrées datées de ce journal alimentent la caisse de cette journée.
@@ -159,6 +172,53 @@ async function openPoint(tx, day, includePayments = true) {
   return calculatePoint(day, drivers, entries.map(publicEntry), await loadDailyCallers(tx, day, includePayments));
 }
 
+// Ces relances sont indépendantes de la date affichée. Une clôture fait passer
+// le solde dans les dettes, sans l'ajouter aux tournées d'une autre journée.
+async function listOverdueDrivers(tx, today) {
+  if (!driverReminderAge(trackingFrom, today)) return [];
+  const orders = await tx.$queryRaw`
+    SELECT l."date" AS "tourDate", l."delivererId" AS "driverId", u."prenom", u."nom",
+           o."id", o."montant", o."montantPaye"
+      FROM "delivery_lists" l
+      JOIN "orders" o ON o."deliveryListId" = l."id" AND o."delivererId" = l."delivererId"
+      JOIN "users" u ON u."id" = l."delivererId"
+     WHERE l."date" >= ${startOfAppDay(trackingFrom)} AND l."date" < ${startOfAppDay(today)}
+       AND o."deliveryType" = 'LOCAL' AND o."status" = 'LIVREE' AND u."role" = 'LIVREUR'
+       AND NOT EXISTS (SELECT 1 FROM daily_closures c WHERE c.day = to_char(l."date", 'YYYY-MM-DD'))
+       AND NOT EXISTS (SELECT 1 FROM closed_deliveries cd WHERE cd."orderId" = o."id")`;
+  const groups = new Map();
+  const dates = new Set();
+  const key = (day, id) => day + '/' + id;
+  for (const order of orders) {
+    const day = order.tourDate.toISOString().slice(0, 10);
+    const id = key(day, order.driverId);
+    if (!groups.has(id)) {
+      const age = driverReminderAge(day, today);
+      if (!age) continue;
+      dates.add(day);
+      groups.set(id, {
+        day, driverId: order.driverId, driverName: fullName(order), age, deliveries: [], entries: [],
+      });
+    }
+    groups.get(id).deliveries.push(deliveryLine(order, []));
+  }
+  if (!dates.size) return [];
+  const payments = await tx.dailyEntry.groupBy({
+    by: ['day', 'driverId', 'kind'], _sum: { value: true },
+    where: { day: { in: [...dates] }, driverId: { not: null }, kind: { in: driverKinds } },
+  });
+  for (const payment of payments) {
+    groups.get(key(payment.day, payment.driverId))?.entries.push({ kind: payment.kind, value: payment._sum.value });
+  }
+  const overdue = [];
+  for (const group of groups.values()) {
+    const { due, paid, left } = driverAmounts(group);
+    const { day, driverId, driverName, age } = group;
+    if (left > 0) overdue.push({ day, driverId, driverName, due, paid, left, age });
+  }
+  return overdue.sort((a, b) => a.day.localeCompare(b.day) || a.driverId - b.driverId);
+}
+
 // Les livraisons confirmées après clôture restent dues sur la tournée initiale.
 // Elles sont calculées en lecture seule et figées au premier règlement associé.
 // La clé primaire de closed_deliveries empêche une double imputation.
@@ -219,7 +279,7 @@ async function listDebts(tx, today) {
     const left = g.initial + supplement - sum(g.entries, e => e.value);
     const age = Math.floor((Date.parse(today) - Date.parse(g.day)) / 86400000);
     return {
-      ...g, supplement, left, age,
+      ...g, supplement, left, age, businessAge: driverReminderAge(g.day, today),
       revision: revision([g.day, g.driverId, g.initial, g.entries.map(e => e.id),
         g.lateDeliveries.map(o => [o.id, o.amount, o.prepaid])]),
     };
@@ -235,7 +295,7 @@ export async function readDailyPoint(tx, day, today) {
     return {
       ...history, today, trackingFrom, due: 0, left: 0,
       drivers: history.drivers.map(d => ({ ...d, due: 0, left: 0 })),
-      closure: null, debts: [], archives: [],
+      closure: null, debts: [], archives: [], overdueDrivers: [],
     };
   }
   const closed = await tx.dailyClosure.findUnique({ where: { day } });
@@ -264,7 +324,7 @@ export async function readDailyPoint(tx, day, today) {
       note: closed.note, actor: closed.actor, createdAt: closed.createdAt, verified: Number(closed.verified),
     } : null,
     archives: archives.map(c => ({ day: c.day, net: Number(c.verified) })),
-    debts,
+    debts, overdueDrivers: await listOverdueDrivers(tx, today),
   };
 }
 

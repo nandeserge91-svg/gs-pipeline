@@ -82,8 +82,18 @@ export interface Debt {
   lateDeliveries: DailyDriver['deliveries']
   left: number
   age: number
+  businessAge?: number
   entries: DailyEntry[]
   revision: string
+}
+export interface OverdueDriver {
+  day: string
+  driverId: number
+  driverName: string
+  due: number
+  paid: number
+  left: number
+  age: number
 }
 export interface DailyPoint {
   day: string
@@ -104,6 +114,7 @@ export interface DailyPoint {
   closure: {actor: string; createdAt: string; note: string; verified: number} | null
   archives: {day: string; net: number}[]
   debts: Debt[]
+  overdueDrivers?: OverdueDriver[]
   warnings: string[]
 }
 export interface NewEntry {

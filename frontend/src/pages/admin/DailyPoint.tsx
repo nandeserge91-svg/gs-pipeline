@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
 import { useAuthStore } from '@/store/authStore'
-import { Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck, Zap, Wallet } from 'lucide-react'
+import { BellRing, Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck, Zap, Wallet } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   dailyPointApi, entryLabels, paymentModes,
@@ -14,7 +14,7 @@ import DailyCallers from './DailyCallers'
 
 const tabs = ['Livreurs', 'Appelants', 'Caisse', 'Dettes', 'Alertes', 'Clôture'] as const
 type Tab = typeof tabs[number]
-type Page = { day: string; tab: Tab; driver?: number; debt?: string; from?: Tab }
+type Page = { day: string; tab: Tab; driver?: number; debt?: string; from?: Tab; returnDay?: string }
 type Actions = {
   point: Point
   page: Page
@@ -32,6 +32,7 @@ const today = () => new Date().toISOString().slice(0, 10) // Abidjan est en UTC 
 const shift = (day: string, n: number) => new Date(Date.parse(day) + n * 86_400_000).toISOString().slice(0, 10)
 const debtKey = (d: Debt) => d.day + '-' + d.driverId
 const debtAmount = (d: Debt) => d.initial + (d.supplement ?? 0)
+const delayLabel = (days: number) => days === 1 ? '1 jour de retard' : `${days} jours de retard`
 const total = <T,>(items: T[], value: (item: T) => number) => items.reduce((sum, item) => sum + value(item), 0)
 const cashKinds: EntryKind[] = ['SHIPPING', 'NANDE', 'EXPENSE', 'UTB', 'INCOME']
 const outflow = (kind: EntryKind) => ['SHIPPING', 'NANDE', 'EXPENSE'].includes(kind)
@@ -323,12 +324,13 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
       <span>À remettre <strong>{money(d.due)}</strong></span>
     </div>
     {d.prepaid > 0 && <div className="af-note af-watch">{money(d.prepaid)} déjà déduits sur les commandes, hors caisse du jour. Ne les saisissez pas à nouveau.</div>}
-    {d.warnings.length > 0 && <details className="af-note af-watch" open={page.from === 'Alertes'}>
+    {d.warnings.length > 0 && <details className="af-note af-watch" open={page.from === 'Alertes' && !page.returnDay}>
       <summary>{d.warnings.length} point{d.warnings.length > 1 && 's'} à vérifier</summary>
       {d.warnings.map((w, i) => <div key={i}>{w}</div>)}
     </details>}
-    {!p.closure && d.left > 0 && <EntryForm point={p} save={save} driver={d} done={() => go('Livreurs')} />}
-    <details open={page.from === 'Alertes'}>
+    {!p.closure && d.left > 0 && <EntryForm point={p} save={save} driver={d}
+      done={() => page.returnDay ? go('Alertes', {day: page.returnDay}) : go('Livreurs')} />}
+    <details open={page.from === 'Alertes' && !page.returnDay}>
       <summary>Détail des livraisons et des retours</summary>
       {hasTour(d) && <>
         <Line label="Colis remis">{tour.given}</Line>
@@ -348,7 +350,7 @@ function DriverPane({ actions, driver: d }: { actions: Actions; driver: DailyDri
         <button className="af-link" onClick={() => go('Dettes', { debt: debtKey(debt) })}>Suivre la dette</button>
       </> : <span className="af-pill af-done">Dette soldée</span>}</div>
     </>}
-    {page.from && <button className="af-foot" onClick={() => go(page.from!)}>Retour aux {page.from.toLowerCase()}</button>}
+    {page.from && <button className="af-foot" onClick={() => go(page.from!, {day: page.returnDay ?? p.day})}>Retour aux {page.from.toLowerCase()}</button>}
   </div>
 }
 
@@ -377,12 +379,14 @@ function Drivers(actions: Actions) {
       {p.drivers.map(d => {
         const tour = tourCounts(d)
         const supplement = supplements.find(item => item.driverId === d.id)
+        const late = p.overdueDrivers?.find(item => item.day === p.day && item.driverId === d.id)
         const expanded = page.driver === d.id
         const action = expanded ? 'Fermer' : !p.closure && d.left > 0 ? 'Saisir' : 'Détail'
         return <tbody key={d.id}>
           <tr className={'af-record' + (expanded ? ' af-active' : '')}>
             <td><div className="af-identity"><Avatar name={d.name} /><div className="af-name">{d.name}
               <small>{d.deliveries.length} livraison{d.deliveries.length > 1 ? 's locales' : ' locale'}</small>
+              {late && <small className="af-late">{delayLabel(late.age)} · hors dimanche</small>}
               {supplement && <small className="af-amber">Après clôture + {money(supplement.supplement)}</small>}
             </div></div></td>
             <td data-col="Remis">{tour.given}</td>
@@ -526,7 +530,9 @@ function Debts({ point: p, page, save, go }: Actions) {
         const key = debtKey(d)
         const expanded = page.debt === key
         return <Fragment key={key}>
-          <Box title={<>Tournée du {fr(d.day)} &nbsp; <span className={'af-pill ' + (d.age >= 3 ? '' : 'af-blue')}>{d.age ? d.age + (d.age === 1 ? ' jour' : ' jours') : 'Aujourd’hui'}</span></>}
+          <Box title={<>Tournée du {fr(d.day)} &nbsp; {d.businessAge
+            ? <span className="af-pill">{delayLabel(d.businessAge)}</span>
+            : <span className="af-pill af-blue">{d.age ? 'En attente' : 'Aujourd’hui'}</span>}</>}
             subtitle={'À la clôture ' + money(d.initial) + (d.supplement ? ' · Complément + ' + money(d.supplement) : '') + ' · Réglé depuis ' + money(debtAmount(d) - d.left)}>
             <b>{money(d.left)}</b>
             <button aria-expanded={expanded} aria-label={(expanded ? 'Fermer' : 'Régler') + ' · ' + d.driverName + ' · ' + fr(d.day)}
@@ -538,7 +544,7 @@ function Debts({ point: p, page, save, go }: Actions) {
             <div className="af-flex af-titleline"><div><h3>Règlement de {d.driverName}</h3><p>Tournée du {fr(d.day)}</p></div>{viewDay(d)}</div>
             <Supplement debt={d} />
             <Records entries={d.entries} />
-            <EntryForm key={d.revision} point={p} save={save} debt={d} done={() => go('Dettes')} />
+            <EntryForm key={d.revision} point={p} save={save} debt={d} done={() => go(page.from === 'Alertes' ? 'Alertes' : 'Dettes')} />
           </div>}
         </Fragment>
       })}
@@ -553,13 +559,39 @@ function Debts({ point: p, page, save, go }: Actions) {
   </section>
 }
 
+function driverReminders(p: Point) {
+  const open = (p.overdueDrivers ?? []).map(d => ({
+    ...d, debt: null, label: d.paid ? 'Versement partiel' : 'Aucun versement',
+  }))
+  const closed = p.debts.filter(d => d.left > 0 && d.businessAge).map(d => ({
+    ...d, age: d.businessAge!, debt: debtKey(d),
+    label: d.supplement ? 'Dette avec complément de livraison' : 'Dette après clôture',
+  }))
+  return [...open, ...closed].sort((a, b) => a.day.localeCompare(b.day) || a.driverName.localeCompare(b.driverName, 'fr'))
+}
+
+function ReminderBanner({ reminders, onClick, disabled }: {
+  reminders: ReturnType<typeof driverReminders>; onClick: () => void; disabled: boolean
+}) {
+  const count = new Set(reminders.map(d => d.driverId)).size
+  const oldest = reminders[0]
+  if (!oldest) return null
+  return <aside className="af-reminder" aria-label="Versements des livreurs en retard">
+    <BellRing size={20} aria-hidden="true" />
+    <div role="status">
+      <strong>{count} livreur{count > 1 && 's'} à relancer · {money(total(reminders, d => d.left))}</strong>
+      <span>{reminders.length === 1
+        ? `${oldest.driverName} · Tournée du ${fr(oldest.day)}`
+        : `Plus ancienne tournée du ${fr(oldest.day)}`} · Dimanche exclu</span>
+    </div>
+    <button disabled={disabled} onClick={onClick}>Voir les retards <ChevronRight size={15} aria-hidden="true" /></button>
+  </aside>
+}
+
 function alertsFor(p: Point) {
   const alerts: { title: string; detail: string; driver?: DailyDriver; value?: number; button?: string }[] =
     p.warnings.map(detail => ({ title: 'Point à vérifier', detail }))
   for (const d of p.drivers) {
-    if (!p.closure && d.left > 0) alerts.push({
-      driver: d, title: d.paid ? 'Versement partiel' : 'Aucun versement', detail: 'Sur ' + money(d.due) + ' à remettre', value: d.left, button: 'Saisir',
-    })
     if (d.left < 0) alerts.push({ driver: d, title: 'Surplus à vérifier', detail: 'Le surplus reste distinct des autres soldes.', value: -d.left })
     const remaining = tourCounts(d).remaining
     if (remaining > 0 || d.warnings.length) {
@@ -576,16 +608,24 @@ function alertsFor(p: Point) {
 }
 
 function Alerts({ point: p, go }: Actions) {
-  const pending = p.debts.filter(d => d.left > 0)
+  const reminders = driverReminders(p)
   const alerts = alertsFor(p)
   return <section className="af-summary">
-    {!alerts.length && !pending.length && <div className="af-note af-ok">Aucune alerte à traiter.</div>}
-    {pending.length > 0 && <>
-      <div className="af-titleline"><h2>Dettes ouvertes</h2><p>Toutes les journées clôturées · au {fr(p.today)}</p></div>
-      {pending.map(d => <Box key={debtKey(d)} name={d.driverName} title={d.driverName + (d.supplement ? ' · Livraison après clôture' : d.age >= 3 ? ' · Dette à relancer' : ' · Dette ouverte')}
-        subtitle={'Tournée du ' + fr(d.day) + ' · ' + (d.supplement ? 'Complément net + ' + money(d.supplement) : d.age ? d.age + ' j écoulés' : 'aujourd’hui')}>
-        <b className="af-amber">{money(d.left)}</b>
-        <button className="af-link" onClick={() => go('Dettes', { debt: debtKey(d), from: 'Alertes' })}>Régler</button>
+    {!alerts.length && !reminders.length && <div className="af-note af-ok">Aucune alerte à traiter.</div>}
+    {reminders.length > 0 && <>
+      <div className="af-flex af-titleline">
+        <div><h2>Versements en retard</h2><p>Au {fr(p.today)} · Dès le lendemain de la tournée, dimanche exclu.</p></div>
+        <strong className="af-late af-money">{money(total(reminders, d => d.left))}</strong>
+      </div>
+      {reminders.map(d => <Box key={d.day + '-' + d.driverId} name={d.driverName}
+        title={<>{d.driverName} <span className="af-pill">{delayLabel(d.age)}</span></>}
+        subtitle={`Tournée du ${fr(d.day)} · ${d.label}`}>
+        <b className="af-late">{money(d.left)}</b>
+        {d.debt
+          ? <button className="af-link" aria-label={`Régler · ${d.driverName} · ${fr(d.day)}`}
+              onClick={() => go('Dettes', { debt: d.debt, from: 'Alertes' })}>Régler</button>
+          : <button className="af-link" aria-label={`Saisir · ${d.driverName} · ${fr(d.day)}`}
+              onClick={() => go('Livreurs', { day: d.day, driver: d.driverId, from: 'Alertes', returnDay: p.day })}>Saisir</button>}
       </Box>)}
     </>}
     {alerts.length > 0 && <div className="af-archive">
@@ -703,8 +743,9 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
     const date = params.get('date')
     const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= (callersOnly ? '2026-12-19' : '2000-01-01') && date <= today()
       && Number.isFinite(Date.parse(date)) && shift(date, 0) === date
-    const showCallers = callersOnly || params.get('tab') === 'appelants'
-    return { day: valid ? date : shift(today(), -1), tab: showCallers ? 'Appelants' : 'Livreurs' }
+    const view = params.get('tab')
+    return { day: valid ? date : shift(today(), -1),
+      tab: callersOnly || view === 'appelants' ? 'Appelants' : view === 'alertes' ? 'Alertes' : 'Livreurs' }
   })
   const { day, tab } = page
   const [saving, setSaving] = useState(false)
@@ -730,7 +771,8 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
     staleTime: 0,
     gcTime: 0,
     retry: 1,
-    refetchInterval: callersOnly ? 60000 : false,
+    refetchInterval: callersOnly ? 60000
+      : !page.driver && !page.debt && ['Livreurs', 'Alertes', 'Dettes'].includes(tab) ? 120000 : false,
   })
   const point = data?.point
   const sheet = data?.sheet
@@ -741,11 +783,11 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
 
   function go(next: Tab, options?: Partial<Page>) {
     setWriteError('')
-    const showCallers = !callersOnly && next === 'Appelants'
-    if ((options?.day && options.day !== day) || showCallers !== (params.get('tab') === 'appelants')) {
+    const view = !callersOnly && (next === 'Appelants' || next === 'Alertes') ? next.toLowerCase() : null
+    if ((options?.day && options.day !== day) || view !== params.get('tab')) {
       const updated = new URLSearchParams(params)
       updated.set('date', options?.day ?? day)
-      if (showCallers) updated.set('tab', 'appelants')
+      if (view) updated.set('tab', view)
       else updated.delete('tab')
       setParams(updated, { replace: true })
     }
@@ -778,7 +820,8 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
 
   const View = views[tab]
   const pending = point?.debts.filter(d => d.left > 0).length ?? 0
-  const alerts = pending + (point ? alertsFor(point).length : 0)
+  const reminders = point ? driverReminders(point) : []
+  const alerts = reminders.length + (point ? alertsFor(point).length : 0)
   const maxDate = point?.today || sheet?.today || today()
   const minDate = callersOnly ? sheet?.trackingFrom ?? '2026-12-19' : '2000-01-01'
   const historical = !!point && day < point.trackingFrom
@@ -825,7 +868,10 @@ export default function DailyPoint({ callersOnly = false }: { callersOnly?: bool
         <div id="af-info" role="status">{saving ? 'Enregistrement…' : 'Montants en FCFA · Heure d’Abidjan'}</div>
       </> : !point ? <div className="af-empty" role="status">Chargement du point…</div>
         : historical ? <History key={day} point={point} go={go} /> : <>
-        <Metrics point={point} tab={tab} />
+        {tab !== 'Alertes' && <>
+          <ReminderBanner reminders={reminders} disabled={busy} onClick={() => go('Alertes')} />
+          <Metrics point={point} tab={tab} />
+        </>}
         {writeError && <div className="af-note af-watch" role="alert">{writeError}</div>}
         <fieldset className="af-surface" disabled={busy}>
           <nav aria-label="Consultation du point">

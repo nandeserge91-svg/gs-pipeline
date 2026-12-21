@@ -266,6 +266,17 @@
 }
 
 #af-point .af-caller-breakdown {padding:9px 0; color:var(--af-blue)}
+#af-point .af-reminder {display:flex; align-items:center; gap:12px; margin:0 0 16px; padding:13px 16px; border-radius:15px; background:#fff2e7; border:1px solid #f6d1b5; color:#8a3816}
+#af-point .af-reminder > svg {flex:none; color:#b94b14}
+#af-point .af-reminder > div {display:grid; gap:3px; flex:1; min-width:0; overflow-wrap:anywhere}
+#af-point .af-reminder strong {font-size:15px}
+#af-point .af-reminder span {font-size:12.5px; color:#824723}
+#af-point .af-reminder button {border:1px solid #edbd9e; background:#fffaf6}
+#af-point .af-late {color:#ad4017; font-weight:700}
+@container afbox (max-width:560px) {
+  #af-point .af-reminder {flex-wrap:wrap; padding:12px; gap:9px}
+  #af-point .af-reminder button {width:100%}
+}
 #af-point .af-caller-metrics > div {gap:7px; grid-template-rows:1fr auto auto; min-width:0}
 #af-point .af-caller-metrics b {font-size:clamp(19px,2.35cqw,29px); overflow-wrap:anywhere}
 #af-point .af-caller-metrics small {color:inherit; font-weight:650}
