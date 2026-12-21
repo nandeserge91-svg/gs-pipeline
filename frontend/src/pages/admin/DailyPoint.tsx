@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
 import { useAuthStore } from '@/store/authStore'
-import { Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck } from 'lucide-react'
+import { Calendar, ChevronLeft, ChevronRight, Package, PackageCheck, RefreshCw, Truck, Zap, Wallet } from 'lucide-react'
 import toast from 'react-hot-toast'
 import {
   dailyPointApi, entryLabels, paymentModes,
@@ -409,18 +409,21 @@ function Drivers(actions: Actions) {
 
 function CallerMetrics({ callers }: { callers: DailyCaller[] }) {
   const recorded = callers.filter(c => c.history.length).length
-  return <div className="af-panel af-caller-metrics">
-    <div className="af-stat">
-      <span className="af-caption">Total encaissé par les appelants</span>
-      <b className="af-green">{fmt(total(callers, c => c.amount))} <em>F CFA</em></b>
-      <small>Expéditions à 100 % et acomptes Express à 10 % réunis</small>
-    </div>
-    <div className="af-stat">
-      <span className="af-caption">Appelants avec saisie</span>
-      <b>{recorded} <em>sur {callers.length}</em></b>
-      <div className="af-line" aria-hidden="true"><div style={{width: (callers.length ? recorded / callers.length * 100 : 0) + '%'}} /></div>
-    </div>
-  </div>
+  const payments = callers.flatMap(c => c.payments ? [c.payments] : [])
+  const known = payments.length === callers.length
+  const shipments = total(payments, p => p.expedition.count)
+  const express = total(payments, p => p.express.count)
+  const parcels = (count: number) => known ? fmt(count) + ' colis' : 'Détail indisponible'
+  return <section className="af-logistics af-caller-metrics" aria-label="Paiements des appelants">
+    <div><span><Truck size={16} />Expédition 100 %</span>
+      <b>{known ? money(total(payments, p => p.expedition.amount)) : '—'}</b><small>{parcels(shipments)}</small></div>
+    <div><span><Zap size={16} />Express 10 %</span>
+      <b>{known ? money(total(payments, p => p.express.amount)) : '—'}</b><small>{parcels(express)}</small></div>
+    <div><span><PackageCheck size={16} />Total enregistré</span>
+      <b>{known ? money(total(payments, p => p.total)) : '—'}</b><small>{parcels(shipments + express)}</small></div>
+    <div className="af-rate"><span><Wallet size={16} />Reçu en caisse</span>
+      <b>{money(total(callers, c => c.amount))}</b><small>{recorded} saisie{recorded > 1 && 's'} sur {callers.length}</small></div>
+  </section>
 }
 
 function CallerBreakdown({ point: p }: { point: Point }) {

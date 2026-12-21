@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { loadDailyDrivers, deliveryLine } from './daily-deliveries.service.js';
+import { emptyPayments, paymentsByCaller } from './daily-caller-payments.service.js';
 import { startOfAppDay } from '../utils/appDayBounds.js';
 
 const driverKinds = ['RECEIPT', 'DIRECT', 'DEDUCTION'];
@@ -87,28 +88,32 @@ export function calculatePoint(day, sources, entries, callers = []) {
   };
   requireValid([point.due, point.paid, point.left, point.excess, callerTotal, totalIn, totalOut, point.net]
     .every(Number.isSafeInteger), 'Un montant est hors limites. Vérifiez les commandes.');
-  // L'ajout d'un compte sans saisie ne change pas la révision financière.
-  return { ...point, revision: revision({ ...point, callers: callers.filter(c => c.history?.length || c.amount) }) };
+  // La comparaison automatique ne constitue pas une écriture de caisse.
+  const manual = callers.filter(c => c.history?.length || c.amount)
+    .map(({ id, amount, history }) => ({ id, amount, history })).sort((a, b) => a.id - b.id);
+  return { ...point, revision: revision({ ...point, callers: manual }) };
 }
 
 function publicEntry({ requestId, actorId, beforeClose, ...e }) {
   return { ...e, createdAt: e.createdAt.toISOString() };
 }
 
-async function loadDailyCallers(tx, day) {
+async function loadDailyCallers(tx, day, includePayments) {
+  const payments = includePayments ? await paymentsByCaller(tx, day) : new Map();
   const users = await tx.user.findMany({
-    where: { role: 'APPELANT', actif: true },
-    select: { id: true, nom: true, prenom: true },
+    where: { role: 'APPELANT', OR: [{ actif: true }, { id: { in: [...payments.keys()] } }] },
+    select: { id: true, nom: true, prenom: true, actif: true },
     orderBy: [{ prenom: 'asc' }, { nom: 'asc' }, { id: 'asc' }],
   });
   const rows = new Map(users.map(u => [u.id, {
-    id: u.id, name: fullName(u), active: true, amount: 0, history: [],
+    id: u.id, name: fullName(u), active: u.actif, amount: 0, history: [],
+    payments: payments.get(u.id) ?? emptyPayments(),
   }]));
   const versions = await tx.dailyCallerTotal.findMany({ where: { day }, orderBy: { id: 'desc' } });
   for (const { id, callerId, callerName, amount, actor, createdAt } of versions) {
     // Un changement de rôle ou la désactivation d'un compte ne retire pas sa recette.
     if (!rows.has(callerId)) rows.set(callerId, {
-      id: callerId, name: callerName, active: false, history: [],
+      id: callerId, name: callerName, active: false, history: [], payments: emptyPayments(),
     });
     const row = rows.get(callerId);
     if (!row.history.length) row.amount = amount;
@@ -117,7 +122,7 @@ async function loadDailyCallers(tx, day) {
   return [...rows.values()];
 }
 
-async function openPoint(tx, day) {
+async function openPoint(tx, day, includePayments = true) {
   const drivers = await loadDailyDrivers(tx, day);
   const ids = drivers.flatMap(d => d.deliveries.map(o => o.id));
   if (ids.length) {
@@ -136,7 +141,7 @@ async function openPoint(tx, day) {
   const entries = await tx.dailyEntry.findMany({
     where: { OR: [{ booked: day }, { day }] }, orderBy: { id: 'asc' },
   });
-  return calculatePoint(day, drivers, entries.map(publicEntry), await loadDailyCallers(tx, day));
+  return calculatePoint(day, drivers, entries.map(publicEntry), await loadDailyCallers(tx, day, includePayments));
 }
 
 // Les livraisons confirmées après clôture restent dues sur la tournée initiale.
@@ -260,7 +265,7 @@ const validId = id => Number.isInteger(id) && id > 0 && id <= 2147483647;
 export async function readCallerSheet(tx, day, today) {
   validateTrackedDay(day, today);
   const closed = await tx.dailyClosure.findUnique({ where: { day }, select: { snapshot: true } });
-  const callers = closed ? closed.snapshot.callers ?? [] : await loadDailyCallers(tx, day);
+  const callers = closed ? closed.snapshot.callers ?? [] : await loadDailyCallers(tx, day, true);
   return { day, today, trackingFrom, callers, closed: !!closed };
 }
 
@@ -353,7 +358,7 @@ export async function addDailyEntry(tx, input, user, today) {
   if (originClosed) {
     driverName = await checkRepayment(tx, entry, input, today);
   } else {
-    const point = await openPoint(tx, entry.day);
+    const point = await openPoint(tx, entry.day, false);
     checkRevision(input, point.revision);
     if (entry.driverId) {
       const driver = point.drivers.find(d => d.id === entry.driverId);

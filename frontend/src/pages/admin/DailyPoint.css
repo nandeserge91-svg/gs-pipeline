@@ -266,10 +266,11 @@
 }
 
 #af-point .af-caller-breakdown {padding:9px 0; color:var(--af-blue)}
-#af-point .af-caller-metrics {grid-template-columns:2fr 1fr; background:linear-gradient(100deg,#e2f9ee,#fff 65%)}
-@container afbox (max-width:565px) {
- #af-point .af-caller-metrics {grid-template-columns:minmax(0,1fr)}
- #af-point .af-caller-metrics .af-stat:first-child {grid-column:1}
- #af-point .af-caller-metrics .af-stat:nth-child(2) {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
- #af-point .af-caller-metrics .af-line {flex:1 1 40px; margin-top:0}
+#af-point .af-caller-metrics > div {gap:7px; grid-template-rows:1fr auto auto; min-width:0}
+#af-point .af-caller-metrics b {font-size:clamp(19px,2.35cqw,29px); overflow-wrap:anywhere}
+#af-point .af-caller-metrics small {color:inherit; font-weight:650}
+#af-point .af-caller-metrics .af-rate span svg {background:var(--ag-lime); color:var(--ag-ink)}
+@container afbox (max-width:390px) {
+  #af-point .af-caller-metrics span svg {display:none}
+  #af-point .af-caller-metrics b {font-size:17px}
 }

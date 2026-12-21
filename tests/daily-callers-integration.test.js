@@ -47,6 +47,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   });
   const { default: db } = await import('../config/prisma.js');
   const ids = [];
+  const orderIds = [];
   t.after(async () => {
     try {
       if (!ids.length) return;
@@ -55,6 +56,7 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
         db.dailyCallerTotal.deleteMany({ where: actors }),
         db.dailyEntry.deleteMany({ where: actors }),
         db.dailyClosure.deleteMany({ where: actors }),
+        db.order.deleteMany({ where: { id: { in: orderIds } } }),
         db.user.deleteMany({ where: { id: { in: ids } } })
       ]);
     } finally {
@@ -87,6 +89,22 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const first = await account('APPELANT', 'Premier');
   const second = await account('APPELANT', 'Deuxième');
   const former = await account('APPELANT', 'Ancien', false);
+
+  const at = time => new Date(day + 'T' + time + 'Z');
+  const event = (createdAt, newStatus, comment, user = second, oldStatus = 'A_APPELER') =>
+    ({ createdAt, oldStatus, newStatus, changedBy: user.id, comment });
+  const paid = (time, user) => event(time, 'EXPEDITION',
+    'EXPÉDITION - Paiement total: 15000 FCFA via Wave - Réf: TEST-PRIVE | Stock réduit: 3', user);
+  async function parcel(history, changes = {}) {
+    const order = await db.order.create({ data: {
+      clientNom: 'TEST-PRIVE', clientVille: 'Ville fictive', clientTelephone: '0000000000',
+      produitNom: 'Article fictif', callerId: first.id, quantite: 3, montant: 15000,
+      deliveryType: 'EXPEDITION', status: 'EXPEDITION', montantPaye: 15000, montantRestant: 0,
+      expedieAt: at('11:00:00'), ...(history.length && { statusHistory: { create: history } }), ...changes
+    }, select: { id: true, orderReference: true } });
+    orderIds.push(order.id);
+    return order.orderReference;
+  }
 
   async function request(user, method, path, body, expected = 200) {
     const { status, data } = await call(router, user, method, path, body);
@@ -153,6 +171,41 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const zero = await record(other, entry({ callerId: second.id, amount: 0, previousId: maximum.id }));
   assert.equal((await point()).net, current.amount);
   await record(admin, entry({ callerId: second.id, amount: 5000, previousId: zero.id }));
+
+  // Les paiements appartiennent à l'auteur de la saisie, même si callerId diffère.
+  const manual = await point();
+  const shipping = await parcel([paid(at('00:00:00')), paid(at('10:00:00'), first)], {
+    status: 'LIVREE', deliveredAt: at('11:00:00')
+  });
+  const express = await parcel([
+    event(at('07:59:59'), 'EXPRESS', 'EXPRESS - Acompte: non confirmé'),
+    event(at('08:00:00'), 'EXPRESS', 'EXPRESS - Acompte: 800 FCFA via Wave | Restant: 9200 FCFA | Agence: TEST-PRIVE'),
+    event(at('09:00:00'), 'EXPRESS', 'EXPRESS assignée au livreur fictif.', first, 'EXPRESS'),
+    event(at('10:00:00'), 'EXPRESS_LIVRE', 'Paiement final: 9200 FCFA via Wave | Total payé: 10000 FCFA', manager, 'EXPRESS_ARRIVE')
+  ], { deliveryType: 'EXPRESS', status: 'EXPRESS_LIVRE', montant: 10000, montantPaye: 10000, quantite: 1 });
+  await parcel([paid(new Date('2026-12-20T23:59:59.999Z')), paid(at('01:00:00'))]);
+  await parcel([paid(at('12:00:00'), manager)]);
+  await parcel([event(at('13:00:00'), 'EXPEDITION', 'EXPÉDITION - Paiement total: 15000 FCFA à vérifier')]);
+  await parcel([]);
+  const overview = await sheet(manager);
+  assert.deepEqual(await sheet(admin), overview);
+  assert.equal(row(overview, manager), undefined);
+  assert.deepEqual(row(overview, first).payments, {
+    expedition: { count: 0, amount: 0 }, express: { count: 0, amount: 0 }, total: 0, items: []
+  });
+  const payments = row(overview, second).payments;
+  assert.deepEqual(payments, {
+    expedition: { count: 1, amount: 15000 }, express: { count: 1, amount: 800 }, total: 15800,
+    items: [
+      { ref: shipping, type: 'EXPEDITION', amount: 15000, at: at('00:00:00').toISOString() },
+      { ref: express, type: 'EXPRESS', amount: 800, at: at('08:00:00').toISOString() }
+    ]
+  });
+  assert.doesNotMatch(JSON.stringify(overview), /clientNom|clientTelephone|TEST-PRIVE|0000000000|comment|referencePayment/i);
+  const indicative = await point();
+  assert.deepEqual(indicative.callers, overview.callers);
+  assert.deepEqual([indicative.revision, indicative.net, indicative.cash], [manual.revision, manual.net, manual.cash]);
+
   await setActive(first, false);
   const disabled = row(await sheet(manager), first);
   assert.equal(disabled.active, false);
@@ -174,9 +227,12 @@ test('Point appelants PostgreSQL, droits, corrections, contrôle de caisse et ar
   const net = total + 3500;
   assert.deepEqual([final.callerTotal, final.cash.length, final.totalIn, final.net], [total, 1, net, net]);
   await close(final.revision, net);
+  await parcel([paid(at('16:00:00'))]);
   const closed = await sheet(other);
   assert.equal(closed.closed, true);
+  assert.deepEqual(row(closed, second).payments, payments);
   assert.deepEqual(closed.callers, final.callers);
+  assert.deepEqual((await point()).callers, final.callers);
   assert.deepEqual(Object.keys(closed).sort(), ['callers', 'closed', 'day', 'today', 'trackingFrom']);
   assert.doesNotMatch(JSON.stringify(closed), /requestId|actorId|password|email|telephone|UTB/i);
   await record(other, entry({ callerId: second.id, previousId: row(closed, second).history[0].id }), 409);

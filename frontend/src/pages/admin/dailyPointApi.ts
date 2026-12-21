@@ -26,11 +26,22 @@ export interface DailyEntry {
   actor: string
   createdAt: string
 }
+interface PaymentCount {
+  count: number
+  amount: number
+}
+export interface CallerPayments {
+  expedition: PaymentCount
+  express: PaymentCount
+  total: number
+  items: { ref: string; type: 'EXPEDITION' | 'EXPRESS'; amount: number; at: string }[]
+}
 export interface DailyCaller {
   id: number
   name: string
   active: boolean
   amount: number
+  payments?: CallerPayments
   history: {id: number; amount: number; actor: string; createdAt: string}[]
 }
 interface CallerSheet {

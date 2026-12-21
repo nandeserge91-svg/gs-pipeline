@@ -1,18 +1,19 @@
 #af-point .af-caller-help {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 14px;
   color: var(--af-muted);
-  font-size: 13px;
-  padding: 14px 17px;
+  font-size: 12px;
+  padding: 12px 17px;
 }
 
-#af-point .af-callers th:nth-child(2),
-#af-point .af-callers .af-record td:nth-child(2) {
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
+#af-point .af-caller-help span:last-child {color: var(--af-blue); font-weight: 650}
+#af-point .af-callers .af-record td:last-child {width: 100px}
+#af-point .af-caller-count small {display: block; margin-top: 2px}
+#af-point .af-caller-count {font-weight: 650}
+#af-point .af-caller-preview {display: flex; align-items: center; gap: 6px; margin-top: 5px}
 
-#af-point .af-callers .af-record td:nth-child(3) {font-size: 15px; text-align: right}
-#af-point .af-callers .af-record td:last-child {width: 125px}
 #af-point .af-callers .af-form.af-caller-save {
   grid-template-columns: minmax(180px, 1fr) minmax(200px, 1.4fr) auto;
   gap: 14px;
@@ -28,19 +29,51 @@
 
 #af-point .af-caller-save output strong {color: var(--af-blue)}
 #af-point .af-caller-save .af-primary {width: auto}
-#af-point .af-callers form + .af-caller-history {margin-top: 18px; border-top: 1px solid var(--af-line); padding-top: 14px}
+#af-point .af-drawer .af-caller-items {margin-top: 0; background: var(--af-panel); border: 1px solid var(--af-line); border-radius: 10px}
+#af-point .af-drawer form + .af-caller-items {margin-top: 14px}
+#af-point .af-caller-items summary {padding: 11px 13px}
+#af-point .af-caller-items ol {max-height: 230px; overflow-y: auto; padding: 0 13px}
+#af-point .af-caller-items li {
+  display: grid;
+  grid-template-columns: 44px 82px minmax(0, 1fr) auto;
+  gap: 5px 10px;
+  align-items: center;
+  border-top: 1px solid var(--af-line);
+  font-size: 13px;
+  padding: 9px 0;
+}
+
+#af-point .af-caller-items li :is(time,span) {font-size: 12px; color: var(--af-muted)}
+#af-point .af-caller-items strong {font-weight: 600}
+#af-point .af-callers .af-caller-history:not(:first-child) {margin-top: 16px; border-top: 1px solid var(--af-line); padding-top: 14px}
 #af-point .af-caller-history h3 {display: flex; align-items: center; gap: 7px}
 #af-point .af-caller-history ol {max-height: 240px; overflow-y: auto; margin-top: 6px}
 #af-point .af-caller-history .af-item {padding: 10px 0}
 #af-point .af-caller-history .af-pill {margin-right: 8px}
 
 @container afbox (max-width: 880px) {
-  #af-point .af-table.af-callers .af-record {grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: center}
+  #af-point .af-table.af-callers .af-record {grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center}
   #af-point .af-table.af-callers .af-record td:first-child {grid-column: 1 / 5}
-  #af-point .af-table.af-callers .af-record td:last-child {grid-column: 5 / 7; width: auto}
-  #af-point .af-table.af-callers td[data-col] {grid-column: span 3; align-self: start}
+  #af-point .af-table.af-callers .af-record td:last-child {grid-column: 5 / 6; width: auto}
+  #af-point .af-table.af-callers td[data-col] {align-self: start; min-width: 0; overflow-wrap: anywhere}
+  #af-point .af-table.af-callers .af-caller-difference .af-pill {display: inline-block; padding-block: 2px; white-space: normal}
   #af-point .af-callers .af-form.af-caller-save {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px}
   #af-point .af-caller-save .af-actions {grid-column: 1 / -1}
+}
+
+@container afbox (max-width: 625px) {
+  #af-point .af-table.af-callers .af-record {grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px 8px}
+  #af-point .af-table.af-callers .af-record td:last-child {grid-column: 5 / 7}
+  #af-point .af-table.af-callers td[data-col] {grid-column: span 2}
+  #af-point .af-table.af-callers .af-record .af-caller-count {
+    grid-column: span 3;
+    align-self: stretch;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background: #f1eeff;
+  }
+  #af-point .af-table.af-callers .af-record .af-caller-count + .af-caller-count {background: #e1f8ee}
+  #af-point .af-table.af-callers .af-caller-count::before {font-weight: 600; color: var(--af-ink)}
 }
 
 @container afbox (max-width: 565px) {
@@ -49,4 +82,12 @@
   #af-point .af-callers .af-form.af-caller-save {grid-template-columns: minmax(0, 1fr)}
   #af-point .af-caller-save output {min-height: auto}
   #af-point .af-callers .af-action {padding-inline: 8px}
+  #af-point .af-caller-items li {grid-template-columns: auto 1fr auto; gap: 2px 8px}
+  #af-point .af-caller-items li strong {grid-column: 1 / 3; grid-row: 1}
+  #af-point .af-caller-items li b {grid-column: 3; grid-row: 1 / 3}
+}
+
+@container afbox (max-width: 375px) {
+  #af-point .af-table.af-callers td[data-col] {grid-column: span 3}
+  #af-point .af-table.af-callers .af-record .af-caller-difference {grid-column: 1 / -1; display: flex; align-items: center; gap: 8px}
 }
