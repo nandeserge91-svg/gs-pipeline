@@ -51,6 +51,7 @@ export default function Layout({ children }: LayoutProps) {
           { icon: Users, label: 'Utilisateurs', path: '/admin/users' },
           { icon: UserCheck, label: 'Présences & Absences', path: '/admin/attendance' },
           { icon: Truck, label: 'Gestion des Tournées', path: '/admin/tournees' },
+          { icon: ClipboardCheck, label: 'Point journalier', path: '/admin/point-journalier' },
           { icon: TrendingUp, label: 'Listes de livraison', path: '/admin/deliveries' },
           { icon: Warehouse, label: 'Livraisons en Cours', path: '/admin/livraisons-en-cours' },
           { icon: Package, label: 'Gestion des Produits', path: '/admin/products' },
@@ -60,7 +61,6 @@ export default function Layout({ children }: LayoutProps) {
           { icon: BarChart3, label: 'Statistiques', path: '/admin/stats' },
           { icon: Package, label: 'Stats par Produit', path: '/admin/product-stats' },
           { icon: DollarSign, label: 'Comptabilité', path: '/admin/accounting' },
-          { icon: ClipboardCheck, label: 'Point journalier', path: '/admin/point-journalier' },
           { icon: Settings, label: 'Paramètres SMS', path: '/admin/sms-settings' },
           { icon: Radio, label: 'Suivi Meta', path: '/admin/meta-settings' },
         ];
