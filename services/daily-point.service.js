@@ -6,6 +6,8 @@ const driverKinds = ['RECEIPT', 'DIRECT', 'DEDUCTION'];
 const outflows = ['SHIPPING', 'NANDE', 'EXPENSE'];
 const modes = ['Espèces', 'Wave', 'Orange Money', 'Mobile Money', 'Dépôt bancaire', 'Autre'];
 const kinds = [...driverKinds, ...outflows, 'UTB', 'INCOME'];
+// Début du suivi financier, borne incluse à minuit à Abidjan.
+const trackingFrom = '2026-12-19';
 const revision = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const sum = (rows, get) => rows.reduce((total, item) => total + get(item), 0);
 const actorInfo = user => ({ actorId: user.id, actor: (user.prenom + ' ' + user.nom).trim() });
@@ -25,6 +27,11 @@ function validateDay(day, today) {
   const date = startOfAppDay(day);
   requireValid(date && date.toISOString().slice(0, 10) === day && day <= today,
     'Choisissez une date valide, au plus tard aujourd’hui à Abidjan.');
+}
+
+function validateTrackedDay(day, today) {
+  validateDay(day, today);
+  requireValid(day >= trackingFrom, 'Le suivi commence le 19 décembre 2026. Les dates antérieures sont en lecture seule.');
 }
 
 function field(value, length, required = false) {
@@ -112,10 +119,12 @@ function debtDetail(debt, entries, today) {
 }
 
 async function listDebts(tx, today) {
-  const rows = await tx.dailyDebt.findMany({ orderBy: [{ day: 'asc' }, { driverId: 'asc' }] });
+  const rows = await tx.dailyDebt.findMany({
+    where: { day: { gte: trackingFrom } }, orderBy: [{ day: 'asc' }, { driverId: 'asc' }],
+  });
   if (!rows.length) return [];
   const payments = await tx.dailyEntry.findMany({
-    where: { kind: 'RECEIPT', booked: { gt: tx.dailyEntry.fields.day } },
+    where: { day: { gte: trackingFrom }, kind: 'RECEIPT', booked: { gt: tx.dailyEntry.fields.day } },
     orderBy: [{ booked: 'asc' }, { id: 'asc' }],
   });
   const byOrigin = new Map();
@@ -129,9 +138,20 @@ async function listDebts(tx, today) {
 
 export async function readDailyPoint(tx, day, today) {
   validateDay(day, today);
+  if (day < trackingFrom) {
+    // L'historique opérationnel reste lisible sans inventer de restes à payer.
+    const sources = await loadDailyDrivers(tx, day);
+    const history = calculatePoint(day, sources, []);
+    return {
+      ...history, today, trackingFrom, due: 0, left: 0,
+      drivers: history.drivers.map(d => ({ ...d, due: 0, left: 0 })),
+      closure: null, debts: [], archives: [],
+    };
+  }
   const closed = await tx.dailyClosure.findUnique({ where: { day } });
   const point = closed?.snapshot ?? await openPoint(tx, day);
   const archives = await tx.dailyClosure.findMany({
+    where: { day: { gte: trackingFrom } },
     select: { day: true, verified: true }, orderBy: { day: 'desc' },
   });
   const warnings = [...point.warnings];
@@ -145,7 +165,7 @@ export async function readDailyPoint(tx, day, today) {
     }
   }
   return {
-    ...point, today, warnings,
+    ...point, today, trackingFrom, warnings,
     closure: closed ? {
       note: closed.note, actor: closed.actor, createdAt: closed.createdAt, verified: Number(closed.verified),
     } : null,
@@ -156,8 +176,8 @@ export async function readDailyPoint(tx, day, today) {
 
 function validatedEntry(input, today) {
   const { day, booked, kind, driverId, value, requestId } = input;
-  validateDay(day, today);
-  validateDay(booked, today);
+  validateTrackedDay(day, today);
+  validateTrackedDay(booked, today);
   requireValid(typeof requestId === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId),
     'Identifiant de saisie manquant ou incorrect.');
@@ -219,7 +239,7 @@ export async function addDailyEntry(tx, input, user, today) {
 
 export async function closeDailyPoint(tx, input, user, today) {
   const { day, verified } = input;
-  validateDay(day, today);
+  validateTrackedDay(day, today);
   const prior = await tx.dailyClosure.findUnique({ where: { day }, select: { day: true } });
   requireValid(!prior, 'Cette journée est déjà clôturée.', 409);
   const point = await openPoint(tx, day);

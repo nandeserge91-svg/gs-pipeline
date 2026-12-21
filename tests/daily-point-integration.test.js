@@ -4,10 +4,10 @@ import { randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 
 const testUrl = process.env.DAILY_POINT_TEST_DATABASE_URL;
-const day = '2005-01-04';
-const nextDay = '2005-01-05';
+const day = '2026-12-19';
+const nextDay = '2026-12-20';
 const start = new Date(day + 'T00:00:00Z');
-const end = new Date('2005-01-06T00:00:00Z');
+const end = new Date('2026-12-21T00:00:00Z');
 
 function checkDatabase() {
   let url;
@@ -130,7 +130,17 @@ test('Point journalier PostgreSQL, de la livraison au recouvrement après clôtu
     assert.equal((await call(router, null, method, url, {})).status, 401);
     assert.equal((await call(router, token(driver), method, url, {})).status, 403);
   }
+  const before = '2026-12-18';
+  const history = await get(before);
+  assert.equal(history.trackingFrom, day);
+  assert.equal(history.left, 0);
+  assert.deepEqual(history.debts, []);
+  assert.equal((await add({ ...entry(history.revision, 'NANDE', 30, before), day: before })).status, 400);
+  assert.equal((await call(router, adminToken, 'POST', '/close', {
+    day: before, verified: 0, revision: history.revision,
+  })).status, 400);
   const initial = await get();
+  assert.equal(initial.trackingFrom, day);
   assert.equal(initial.closure, null);
   assert.equal(initial.drivers.length, 1);
   const [source] = initial.drivers;

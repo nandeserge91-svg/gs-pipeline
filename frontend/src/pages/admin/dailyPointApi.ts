@@ -56,6 +56,7 @@ export interface Debt {
 export interface DailyPoint {
   day: string
   today: string
+  trackingFrom: string
   revision: string
   drivers: DailyDriver[]
   due: number

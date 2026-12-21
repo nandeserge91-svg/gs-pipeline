@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { useSearchParams } from 'react-router-dom'
 import { isAxiosError } from 'axios'
 import { Calendar, ClipboardCheck, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -439,8 +440,32 @@ function Closing({ point: p, go, save }: Actions) {
 
 const views = { Livreurs: Drivers, Caisse: Cash, Dettes: Debts, Alertes: Alerts, Clôture: Closing }
 
+function History({ point: p, go }: Pick<Actions, 'point' | 'go'>) {
+  return <section className="af-surface af-summary">
+    <div className="af-flex af-titleline">
+      <div>
+        <h2>Historique des livraisons</h2>
+        <p>Journée hors suivi. Ces livraisons ne génèrent ni dette, ni alerte, ni mouvement de caisse.</p>
+      </div>
+      <button className="af-link" onClick={() => go('Livreurs', { day: p.trackingFrom })}>Début du suivi · {fr(p.trackingFrom)}</button>
+    </div>
+    {!p.drivers.length && <div className="af-empty">Aucune tournée locale pour le {fr(p.day)}.</div>}
+    {p.drivers.map(d => <details key={d.id}>
+      <summary>{d.name} · {d.given} remis · {d.deliveries.length} livrés · {d.returned} retours</summary>
+      {d.deliveries.map(o => <Line key={o.id} label={o.ref + ' · ' + o.product}>{money(o.amount)}</Line>)}
+      <Line label="Valeur des livraisons">{money(d.gross)}</Line>
+    </details>)}
+  </section>
+}
+
 export default function DailyPoint() {
-  const [page, setPage] = useState<Page>(() => ({ day: shift(today(), -1), tab: 'Livreurs' }))
+  const [params, setParams] = useSearchParams()
+  const [page, setPage] = useState<Page>(() => {
+    const date = params.get('date')
+    const valid = date && /^\d{4}-\d\d-\d\d$/.test(date) && date >= '2000-01-01' && date <= today()
+      && Number.isFinite(Date.parse(date)) && shift(date, 0) === date
+    return { day: valid ? date : shift(today(), -1), tab: 'Livreurs' }
+  })
   const { day, tab } = page
   const [saving, setSaving] = useState(false)
   const [writeError, setWriteError] = useState('')
@@ -466,6 +491,11 @@ export default function DailyPoint() {
 
   function go(next: Tab, options?: Partial<Page>) {
     setWriteError('')
+    if (options?.day && options.day !== day) {
+      const updated = new URLSearchParams(params)
+      updated.set('date', options.day)
+      setParams(updated, { replace: true })
+    }
     setPage({ tab: next, day, ...options })
   }
 
@@ -497,6 +527,7 @@ export default function DailyPoint() {
   const pending = point?.debts.filter(d => d.left > 0).length ?? 0
   const alerts = pending + (point ? alertsFor(point).length : 0)
   const maxDate = point?.today || today()
+  const historical = !!point && day < point.trackingFrom
   const busy = saving || isFetching
   return <div id="af-point" lang="fr" ref={root} aria-busy={busy}>
     <header className="af-brand">
@@ -510,7 +541,7 @@ export default function DailyPoint() {
           <div className="af-muted" id="af-description">
             {point && !error && <>
               {point.drivers.length} livreur{point.drivers.length > 1 && 's'} · {total(point.drivers, d => d.given)} colis remis · {total(point.drivers, d => d.deliveries.length)} livrés
-              <span className={'af-pill ' + (point.closure ? 'af-done' : 'af-blue')}>{point.closure ? 'Clôturée' : 'Ouverte'}</span>
+              <span className={'af-pill ' + (point.closure ? 'af-done' : 'af-blue')}>{historical ? 'Lecture seule' : point.closure ? 'Clôturée' : 'Ouverte'}</span>
             </>}
           </div>
         </div>
@@ -526,7 +557,8 @@ export default function DailyPoint() {
       {error ? <div className="af-empty" role="alert">
         {messageFor(error, 'Impossible de charger le point journalier.')}
         <button disabled={busy} onClick={() => refetch()}>Réessayer</button>
-      </div> : !point ? <div className="af-empty" role="status">Chargement du point…</div> : <>
+      </div> : !point ? <div className="af-empty" role="status">Chargement du point…</div>
+        : historical ? <History key={day} point={point} go={go} /> : <>
         <Metrics point={point} tab={tab} />
         {writeError && <div className="af-note af-watch" role="alert">{writeError}</div>}
         <fieldset className="af-surface" disabled={busy}>
@@ -543,7 +575,9 @@ export default function DailyPoint() {
           : tab === 'Alertes' ? 'Alertes internes uniquement · Aucun message envoyé.'
           : tab === 'Dettes' ? 'Solde actualisé après chaque règlement · FCFA'
           : tab === 'Livreurs' ? 'Les livraisons du jour incluent celles des tournées précédentes. Les remises et retours concernent les colis confiés ce jour-là. · FCFA · Abidjan'
-          : 'Montants en FCFA · Heure d’Abidjan'}</div>
+          : 'Montants en FCFA · Heure d’Abidjan'}
+          {point.trackingFrom && !saving && <div>Suivi depuis le {fr(point.trackingFrom)} inclus.</div>}
+        </div>
       </>}
     </div>
   </div>
