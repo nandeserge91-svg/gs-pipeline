@@ -2,12 +2,12 @@ import express from 'express';
 import { Prisma } from '@prisma/client';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
-import { WebInbox } from '../services/web-inbox.service.js';
+import { WebInbox, publicEntry } from '../services/web-inbox.service.js';
 import { templateRoutes } from './web-inbox-templates.routes.js';
 
 export const inbox = new WebInbox(prisma);
 const admin = authorize('ADMIN');
-const entryFields = { id: true, outgoing: true, agentName: true, text: true, sentAt: true };
+const entryFields = { id: true, outgoing: true, agentName: true, text: true, sentAt: true, photoId: true };
 const positive = n => Number.isSafeInteger(n) && n > 0 && n < 2147483648;
 
 export function webInboxRoutes(box = inbox, auth = authenticate) {
@@ -82,7 +82,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       });
       const threads = rows.slice(0, limit).map(({ chat, entries, ...thread }) => ({
         ...thread, phone: chat.endsWith('@c.us') ? '+' + chat.split('@')[0] : null,
-        last: { ...entries[0], text: entries[0]?.text.slice(0, 100) }
+        last: publicEntry({ ...entries[0], text: entries[0]?.text.slice(0, 100) })
       }));
       res.json({ threads, more: rows.length > limit });
     } catch { res.status(500).json({ error: 'Conversations indisponibles.' }); }
@@ -97,8 +97,18 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
         select: { entries: { select: entryFields, orderBy: { id: 'desc' }, take: limit + 1 } }
       });
       if (!thread) return res.sendStatus(404);
-      res.json({ messages: thread.entries.slice(0, limit).reverse(), more: thread.entries.length > limit });
+      res.json({ messages: thread.entries.slice(0, limit).reverse().map(publicEntry), more: thread.entries.length > limit });
     } catch { res.status(500).json({ error: 'Historique indisponible.' }); }
+  });
+  router.get('/threads/:id/messages/:entryId/photo', async (req, res) => {
+    const threadId = Number(req.params.id);
+    const id = Number(req.params.entryId);
+    if (!positive(threadId) || !positive(id)) return res.sendStatus(400);
+    try {
+      const photo = await box.photo(req.account, threadId, id, () => res.destroyed);
+      if (!photo || box.account !== req.account || box.state !== 'ready') return res.sendStatus(404);
+      res.set('X-Content-Type-Options', 'nosniff').type(photo.type).send(photo.bytes);
+    } catch { res.sendStatus(502); }
   });
   router.post('/threads/:id/seen', async (req, res) => {
     const threadId = Number(req.params.id);

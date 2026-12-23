@@ -43,13 +43,15 @@ class FakeClient extends EventEmitter {
   }
 }
 
-test('Seuls les messages privés sont reçus, sans contenu multimédia', () => {
+test('Seuls les messages privés sont reçus, sans enregistrer les fichiers', () => {
   assert.equal(parseEvent(sample).entry.text, 'Bonjour');
   for (const from of ['123456789@g.us', 'status@broadcast', '123456@newsletter', 'nobody', undefined]) {
     assert.equal(parseEvent({...sample, from}), undefined);
   }
   assert.equal(parseEvent({...sample, broadcast:true}), undefined);
   assert.equal(parseEvent({...sample, rawData:{isViewOnce:true}}), undefined);
+  assert.equal(parseEvent({...sample, isEphemeral:true}), undefined);
+  assert.equal(parseEvent({...sample, type:'image', body:'miniature encodée',hasMedia:false}).entry.text, '');
   assert.equal(parseEvent({...sample, type:'notification_template'}), undefined);
   assert.equal(parseEvent({...sample, from:'123456@lid'}).chat, '123456@lid');
   assert.match(parseEvent({...sample, type:'ptt', body:''}).entry.text, /Message vocal/);
@@ -93,6 +95,62 @@ test('QR réservé à l’admin, non mis en cache, retiré après la connexion',
   assert.ok(client.loggedOut);
   client.emit('ready');
   assert.equal(box.state, 'offline');
+});
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+test('Photos privées entrantes et sortantes, contrôle du fichier et de la session', async t => {
+  const client = new FakeClient();
+  let download = 0;
+  let bytes = png;
+  let mimetype = 'image/png';
+  let msg = {
+    ...sample, type:'image', hasMedia:true, id:{id:'photo1',_serialized:'false_' + customer + '_photo1'},
+    async downloadMediaStream() { download++; return {mimetype, stream:[bytes.subarray(0,4),bytes.subarray(4)]}; }
+  };
+  let entry = { ...parseEvent(msg).entry, thread:{chat:customer} };
+  let key;
+  client.getMessageById = async value => { key = value; return msg; };
+  const db = { webInboxEntry: {findFirst: async ({where}) =>
+    where.id === 7 && where.threadId === 4 && where.thread.account === account ? entry : null } };
+  const box = new WebInbox(db, () => client);
+  const request = await serve(t,box);
+  const url = '/threads/4/messages/7/photo';
+  assert.equal((await request(url)).status,503);
+  box.connect();
+  client.emit('ready');
+  assert.equal((await request(url,'LIVREUR')).status,403);
+  assert.equal((await request('/threads/0/messages/7/photo')).status,400);
+  assert.equal((await request('/threads/5/messages/7/photo')).status,404);
+  assert.equal((await request('/threads/4/messages/8/photo')).status,404);
+  assert.equal(download,0);
+  const res = await request(url);
+  assert.equal(res.status,200);
+  assert.match(res.headers.get('cache-control'),/no-store/);
+  assert.equal(res.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(res.headers.get('content-type'),'image/png');
+  assert.equal(key,msg.id._serialized);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()),png);
+  const original = msg;
+  for (const change of [{rawData:{isViewOnce:true}}, {isEphemeral:true}, {type:'chat'}, {hasMedia:false},
+    {from:'123456@lid'}, {id:{id:'other'}}, {rawData:{size:9*1024*1024}}]) {
+    msg = {...original,...change};
+    assert.equal((await request(url)).status,404);
+  }
+  assert.equal(download,1);
+  msg = {...original,fromMe:true,to:customer,id:{id:'photo2'}};
+  entry = { ...parseEvent(msg).entry, thread:{chat:customer}, photoId:null, text:'[Photo · voir sur le téléphone]' };
+  assert.equal((await request(url,'ADMIN')).status,200);
+  assert.equal(key,'true_' + customer + '_photo2');
+  mimetype = 'image/svg+xml';
+  assert.equal((await request(url)).status,404);
+  mimetype = 'image/png';
+  bytes = Buffer.from('autre format');
+  assert.equal((await request(url)).status,404);
+  bytes = png;
+  msg.downloadMediaStream = async () => { await box.stop(); return { mimetype, stream:[png] }; };
+  assert.equal((await request(url)).status,404);
+  assert.deepEqual(client.sent,[]);
 });
 
 test('Deux agents, une seule réponse, destinataire imposé et historique isolé', {
@@ -150,6 +208,22 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   assert.equal((await send()).status,404);
   box.account = fixture;
   assert.equal((await unread()).total,1);
+  const photo = {...sample,type:'image',hasMedia:true,body:'Mon colis',id:{id:'photo',_serialized:'false_' + customer + '_photo'},
+    async downloadMediaStream() { return {mimetype:'image/png',stream:[png]}; }};
+  client.getMessageById = async key => key === photo.id._serialized ? photo : null;
+  client.emit('message_create',photo);
+  await box.tasks.get(customer);
+  const card = (await (await request('/threads')).json()).threads[0].last;
+  const last = (await (await request(path)).json()).messages.at(-1);
+  assert.deepEqual(card,last);
+  assert.equal(last.photo,true);
+  assert.equal(last.text,'Mon colis');
+  assert.equal(last.photoId,undefined);
+  assert.equal(last.remoteId,undefined);
+  const photoUrl = path + '/messages/' + last.id + '/photo';
+  assert.equal((await request(photoUrl)).status,200);
+  box.account = 'another-test';
+  assert.equal((await request(photoUrl)).status,404);
 });
 
 test('Stockage cloud chiffré et dissociation sur une archive fictive', async t => {

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, AlertCircle, Loader2, MessageCircle, MessagesSquare,
   MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
 import { QuickPicker, TemplateManager } from './WhatsAppReplies';
+import { WhatsAppPhoto } from './WhatsAppPhoto';
 import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -11,7 +12,7 @@ import './WhatsAppInbox.css';
 
 type Status = { state: 'offline'|'starting'|'qr'|'syncing'|'ready'|'closing'|'error',
   qr?: string, number?: string, warning?: boolean, backupError?: boolean };
-type Message = { id: number, text: string, outgoing: boolean, agentName: string | null, sentAt: string };
+type Message = { id: number, text: string, photo?: boolean, outgoing: boolean, agentName: string | null, sentAt: string };
 type Thread = { id: number, name: string | null, phone: string | null, waiting: boolean, last: Message };
 const path = '/whatsapp/web';
 const templateField = /\{\{[^{}\n]*\}\}|\{\{|\}\}/;
@@ -195,7 +196,8 @@ function Mailbox({active, unread = {}}: {active: boolean, unread?: Unread['byThr
         {list.isLoading ? <p>Chargement…</p> : !list.isError && !threads.length && <p>{q ? 'Aucun résultat' : filter ? 'Tout est à jour' : 'Aucune conversation pour le moment'}</p>}
         {threads.map(t => <button key={t.id} className="wa-row" aria-current={selected?.id === t.id} onClick={() => select(t)}>
           <Avatar thread={t}/>
-          <span><strong dir="auto">{label(t)}</strong><small>{t.last.outgoing && (t.last.agentName || 'Téléphone') + ' · '}{t.last.text}</small></span>
+          <span><strong dir="auto">{label(t)}</strong><small>{t.last.outgoing && (t.last.agentName || 'Téléphone') + ' · '}
+            {t.last.photo && (t.last.text ? '📷 Photo · ' : '📷 Photo')}{t.last.text}</small></span>
           <span><time>{date(t.last.sentAt) === date(new Date().toISOString()) ? time(t.last.sentAt) : date(t.last.sentAt).slice(0,-5)}</time>
             {unread[t.id] > 0
               ? <span className="wa-count" title={unreadLabel(unread[t.id])} aria-label={unreadLabel(unread[t.id])}>{unread[t.id]}</span>
@@ -218,6 +220,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const [picker, setPicker] = useState<number>();
+  const [enlarged, setEnlarged] = useState<number>();
   const [basedOn, setBasedOn] = useState<number>();
   const [limit, setLimit] = useState(60);
   const cache = useQueryClient();
@@ -231,18 +234,22 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   });
   const messages = history.data?.messages || [];
   const last = messages[messages.length - 1]?.id;
+  useEffect(() => {
+    if (enlarged && !messages.some(m => m.id === enlarged)) setEnlarged(undefined);
+  }, [enlarged, messages]);
   const bottom = () => { if (panel.current) panel.current.scrollTop = panel.current.scrollHeight; };
-  useEffect(() => { if (active && nearEnd.current) bottom(); }, [last, active]);
+  useEffect(() => { if (active && !enlarged && nearEnd.current) bottom(); }, [last, active, enlarged]);
   const reported = useRef(new Set<number>());
   useEffect(() => {
     const log = panel.current;
-    if (!active || picker || !log || !unread || !last) return;
-    const visible = new Set<number>();
+    if (!active || picker || enlarged || !log || !unread || !last) return;
+    const visible = new Set<HTMLElement>();
     let timer: number | undefined;
     let disposed = false;
     const report = async () => {
       if (disposed || document.hidden || !document.hasFocus()) return;
-      const ids = [...visible].filter(id => !reported.current.has(id));
+      const ids = [...visible].filter(el => !el.querySelector('.wa-photo:not(.loaded)'))
+        .map(el => Number(el.dataset.incoming)).filter(id => !reported.current.has(id));
       if (!ids.length) return;
       ids.forEach(id => reported.current.add(id));
       try {
@@ -259,23 +266,25 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     };
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
-        const id = Number((entry.target as HTMLElement).dataset.incoming);
-        if (entry.isIntersecting && entry.intersectionRect.height > 5) visible.add(id);
-        else visible.delete(id);
+        const target = entry.target as HTMLElement;
+        if (entry.isIntersecting && entry.intersectionRect.height > 5) visible.add(target);
+        else visible.delete(target);
       }
       schedule();
     });
     for (const el of log.querySelectorAll<HTMLElement>('[data-incoming]')) observer.observe(el);
+    log.addEventListener('load', schedule, true);
     document.addEventListener('visibilitychange', schedule);
     window.addEventListener('focus', schedule);
     return () => {
       disposed = true;
       observer.disconnect();
+      log.removeEventListener('load', schedule, true);
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', schedule);
       window.removeEventListener('focus', schedule);
     };
-  }, [active, picker, unread, last, url, cache, messages.length]);
+  }, [active, picker, enlarged, unread, last, url, cache, messages.length]);
   const send = useMutation({
     mutationFn: () => api.post(url + '/reply', { text: draft, lastId: basedOn }, { timeout: 30000 }),
     onSuccess: () => { setDraft(''); setBasedOn(undefined); nearEnd.current = true; },
@@ -319,7 +328,9 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
         {(!i || date(m.sentAt) !== date(messages[i-1].sentAt)) && <div className="wa-date">{date(m.sentAt)}</div>}
         <article className={m.outgoing ? 'sent' : ''} data-incoming={m.outgoing ? undefined : m.id}>
           {m.outgoing && <b>{m.agentName || 'Téléphone'}</b>}
-          <p dir="auto">{m.text}</p><time>{time(m.sentAt)}{m.outgoing && <Check size={14}/>}</time>
+          {m.photo && <WhatsAppPhoto url={url + '/messages/' + m.id + '/photo'} active={active}
+            caption={m.text} enlarged={enlarged === m.id} expand={open => setEnlarged(open ? m.id : undefined)}/>}
+          {m.text && <p dir="auto">{m.text}</p>}<time>{time(m.sentAt)}{m.outgoing && <Check size={14}/>}</time>
         </article>
       </div>)}
     </div>

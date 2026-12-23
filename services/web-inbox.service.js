@@ -11,21 +11,42 @@ const media = {
   vcard: 'Contact', multi_vcard: 'Contacts'
 };
 
+const oldPhoto = /^\[Photo · voir sur le téléphone\](?: |$)/;
+const maxPhotoSize = 8 * 1024 * 1024;
+
+// Les anciennes entrées ne contiennent que le libellé et l'identifiant court.
+// Les références WhatsApp restent internes, même dans la liste des conversations.
+export function publicEntry({ photoId, ...entry }) {
+  if (photoId) return { ...entry, photo: true };
+  if (oldPhoto.test(entry.text)) return { ...entry, photo: true, text: entry.text.replace(oldPhoto, '') };
+  return entry;
+}
+
+function validPhoto(type, bytes) {
+  if (type === 'image/jpeg') return bytes.subarray(0, 3).toString('hex') === 'ffd8ff';
+  if (type === 'image/png') return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
+  return type === 'image/webp' && bytes.toString('latin1', 0, 4) === 'RIFF'
+    && bytes.toString('latin1', 8, 12) === 'WEBP';
+}
+
 export function parseEvent(msg) {
   const chat = msg.fromMe ? msg.to : msg.from;
   if (!privateChat.test(chat) || msg.isStatus || msg.broadcast || !msg.id?.id
-    || msg.isViewOnce || msg.rawData?.isViewOnce || msg.rawData?.isEphemeral) return;
+    || msg.isViewOnce || msg.rawData?.isViewOnce || msg.isEphemeral || msg.rawData?.isEphemeral) return;
   const kind = Object.hasOwn(media, msg.type) && media[msg.type];
   if (!kind && msg.type !== 'chat') return;
-  const caption = typeof msg.body === 'string' ? msg.body.trim() : '';
-  const text = kind ? '[' + kind + ' · voir sur le téléphone]' + (caption ? ' ' + caption : '') : caption;
-  if (!text) return;
+  const photo = msg.type === 'image';
+  const body = photo ? msg.rawData?.caption ?? (msg.hasMedia ? msg.body : '') : msg.body;
+  const caption = typeof body === 'string' ? body.trim() : '';
+  const text = kind && !photo ? '[' + kind + ' · voir sur le téléphone]' + (caption ? ' ' + caption : '') : caption;
+  if (!text && !photo) return;
   return {
     chat,
     name: !msg.fromMe && typeof msg.rawData?.notifyName === 'string'
       ? msg.rawData.notifyName.replaceAll('\0', '').trim().slice(0, 100) || undefined : undefined,
     entry: {
       remoteId: msg.id.id, outgoing: Boolean(msg.fromMe),
+      ...(photo && { photoId: msg.id._serialized || [Boolean(msg.fromMe), chat, msg.id.id].join('_') }),
       text: text.replaceAll('\0', '').slice(0, 16000),
       sentAt: new Date(msg.timestamp ? msg.timestamp * 1000 : Date.now())
     }
@@ -227,6 +248,38 @@ export class WebInbox {
       try { await this.store.delete(); } catch { next = 'error'; }
     }
     this.state = next;
+  }
+
+  async photo(account, threadId, id, cancelled) {
+    const client = this.client;
+    const current = () => client && this.client === client && this.account === account
+      && this.state === 'ready' && !cancelled();
+    const entry = await this.db.webInboxEntry.findFirst({
+      where: { id, threadId, thread: { account } },
+      select: { remoteId: true, photoId: true, text: true, outgoing: true, thread: { select: { chat: true } } }
+    });
+    if (!entry || !privateChat.test(entry.thread.chat) || (!entry.photoId && !oldPhoto.test(entry.text))) return;
+    const key = entry.photoId || [entry.outgoing, entry.thread.chat, entry.remoteId].join('_');
+    // Limiter les transferts simultanés depuis Chrome sans bloquer les réponses.
+    return this.run('photo-' + id % 3, async () => {
+      if (!current()) return;
+      const msg = await client.getMessageById(key);
+      if (!current() || msg?.type !== 'image' || !msg.hasMedia || msg.id?.id !== entry.remoteId
+        || Boolean(msg.fromMe) !== entry.outgoing || parseEvent(msg)?.chat !== entry.thread.chat
+        || msg.rawData?.size > maxPhotoSize) return;
+      const media = await msg.downloadMediaStream({ chunkSize: 512 * 1024 });
+      if (!media) return;
+      let size = 0;
+      const chunks = [];
+      for await (const chunk of media.stream) {
+        size += chunk.length;
+        if (!current() || size > maxPhotoSize) return;
+        chunks.push(chunk);
+      }
+      const bytes = Buffer.concat(chunks, size);
+      const type = media.mimetype || msg.rawData?.mimetype;
+      if (current() && validPhoto(type, bytes)) return { type, bytes };
+    });
   }
 
   async reply(account, threadId, lastId, text, user) {

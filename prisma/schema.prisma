@@ -873,6 +873,7 @@ model WebInboxEntry {
   threadId  Int
   thread    WebInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
   remoteId  String
+  photoId   String?
   outgoing  Boolean
   text      String
   agentId   Int?
