@@ -65,6 +65,7 @@ model User {
   expressNotifications ExpressNotification[]
   smsLogs             SmsLog[]
   attendances         Attendance[]    // Pointages de présence
+  inboxSeen           WebInboxSeen[]
 
   @@map("users")
 }
@@ -877,10 +878,22 @@ model WebInboxEntry {
   agentId   Int?
   agentName String?
   sentAt    DateTime
+  seenBy    WebInboxSeen[]
 
   @@unique([threadId, remoteId])
   @@index([threadId, id])
   @@map("web_inbox_entries")
+}
+
+model WebInboxSeen {
+  entryId Int
+  userId  Int
+  entry   WebInboxEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([entryId, userId])
+  @@index([userId])
+  @@map("web_inbox_seen")
 }
 
 // Sauvegarde chiffrée de la connexion de la boîte partagée sur stockage éphémère.

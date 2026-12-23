@@ -106,6 +106,13 @@
   box-shadow:0 5px 18px #075b4536,0 1px 4px #075b4530;
 }
 .wa-launch:hover {background:#079d54;box-shadow:0 6px 22px #075b4552}
+.wa-count {
+  display:grid;place-items:center;width:fit-content;min-width:21px;height:21px;padding:0 6px;
+  background:#d21e3e;color:white;font-size:12px;line-height:1;font-weight:850;border-radius:99px;
+  font-variant-numeric:tabular-nums;
+}
+.wa-launch .wa-count {position:absolute;right:-5px;top:-6px;height:26px;min-width:26px;border:2px solid white;box-shadow:0 2px 6px #68202b40}
+.wa-row .wa-count {margin:4px 0 0 auto}
 .ag-content:has(+ .wa-launch) {padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .ag-menu-open .wa-launch,.ag-menu-open #wa-popup {visibility:hidden}
 .wa-launch[aria-expanded=true] {background:#086b5c}

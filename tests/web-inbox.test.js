@@ -58,7 +58,7 @@ test('Seuls les messages privés sont reçus, sans contenu multimédia', () => {
 async function serve(t, box) {
   const app = express();
   app.use(express.json(), webInboxRoutes(box, (req,res,next) => {
-    req.user = {...user, role: req.get('Role') || user.role};
+    req.user = {...user, id: req.get('Role') === 'ADMIN' ? 1 : 2, role: req.get('Role') || user.role};
     next();
   }));
   const server = app.listen(0, '127.0.0.1');
@@ -75,6 +75,8 @@ test('QR réservé à l’admin, non mis en cache, retiré après la connexion',
   const box = new WebInbox(null, () => client);
   const request = await serve(t, box);
   assert.equal((await request('/status','LIVREUR')).status, 403);
+  assert.equal((await request('/unread','LIVREUR')).status, 403);
+  assert.deepEqual(await (await request('/unread')).json(), {total:0,byThread:{}});
   assert.equal((await request('/connect','APPELANT',{})).status, 403);
   assert.equal((await request('/threads')).status, 503);
   await request('/connect','ADMIN',{});
@@ -118,6 +120,12 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   assert.equal(list.threads.length, 1);
   const thread = list.threads[0];
   const path = '/threads/' + thread.id;
+  const unread = async role => (await request('/unread',role)).json();
+  assert.deepEqual(await unread(), {total:1,byThread:{[thread.id]:1}});
+  assert.equal((await request(path + '/seen',null,{ids:[]})).status,400);
+  assert.equal((await request(path + '/seen',null,{ids:[thread.last.id]})).status,204);
+  assert.equal((await unread()).total,0);
+  assert.equal((await unread('ADMIN')).total,1);
   const send = () => request(path + '/reply', 'APPELANT', {text:'Oui', lastId:thread.last.id, to:'999999@c.us'});
   assert.deepEqual((await Promise.all([send(),send()])).map(r=>r.status).sort(), [200,409]);
   await box.tasks.get(customer);
@@ -126,9 +134,22 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   assert.equal(history.messages.length,2);
   assert.equal(history.messages[1].agentName, 'Awa Test');
   assert.equal((await (await request('/threads?waiting=true')).json()).threads.length,0);
+  assert.equal((await unread('ADMIN')).total,0);
+  for (const id of ['client-2','client-3']) client.emit('message_create', {...sample,id:{id}});
+  await box.tasks.get(customer);
+  assert.deepEqual(await unread('ADMIN'), {total:2,byThread:{[thread.id]:2}});
+  const entries = (await (await request(path)).json()).messages;
+  assert.equal((await unread()).total,2);
+  await request(path + '/seen',null,{ids:[entries[3].id,entries[3].id]});
+  assert.equal((await unread()).total,1);
+  assert.equal((await unread('ADMIN')).total,2);
   box.account = 'another-test';
+  assert.equal((await unread()).total,0);
+  await request(path + '/seen',null,{ids:[entries[2].id]});
   assert.equal((await request(path)).status,404);
   assert.equal((await send()).status,404);
+  box.account = fixture;
+  assert.equal((await unread()).total,1);
 });
 
 test('Stockage cloud chiffré et dissociation sur une archive fictive', async t => {

@@ -1,4 +1,5 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
 import { WebInbox } from '../services/web-inbox.service.js';
@@ -16,6 +17,33 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
   }, auth, authorize('ADMIN', 'APPELANT'));
 
   router.get('/status', (req, res) => res.json(box.status(req.user.role === 'ADMIN')));
+  router.get('/unread', async (req, res) => {
+    const account = box.account;
+    const result = { total: 0, byThread: {} };
+    if (!account || box.state !== 'ready') return res.json(result);
+    try {
+      // La lecture est personnelle. La dernière réponse de l'équipe clôt
+      // tous les messages précédents, même si certains n'ont pas été lus.
+      const counts = await box.db.$queryRaw`
+        SELECT t.id, COUNT(*)::int AS count
+        FROM web_inbox_threads t
+        JOIN web_inbox_entries e ON e."threadId" = t.id
+        WHERE t.account = ${account} AND t.waiting AND NOT e.outgoing
+          AND e.id > COALESCE((
+            SELECT MAX(r.id) FROM web_inbox_entries r
+            WHERE r."threadId" = t.id AND r.outgoing
+          ), 0)
+          AND NOT EXISTS (
+            SELECT 1 FROM web_inbox_seen s WHERE s."entryId" = e.id AND s."userId" = ${req.user.id}
+          )
+        GROUP BY t.id`;
+      for (const { id, count } of counts) {
+        result.byThread[id] = count;
+        result.total += count;
+      }
+      res.json(result);
+    } catch { res.status(500).json({ error: 'Compteur indisponible.' }); }
+  });
   router.post('/connect', admin, (req, res) => {
     try {
       box.connect();
@@ -69,6 +97,23 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       if (!thread) return res.sendStatus(404);
       res.json({ messages: thread.entries.slice(0, limit).reverse(), more: thread.entries.length > limit });
     } catch { res.status(500).json({ error: 'Historique indisponible.' }); }
+  });
+  router.post('/threads/:id/seen', async (req, res) => {
+    const threadId = Number(req.params.id);
+    const ids = req.body?.ids;
+    if (!positive(threadId) || !Array.isArray(ids) || !ids.length || ids.length > 500 || !ids.every(positive)) {
+      return res.sendStatus(400);
+    }
+    try {
+      await box.db.$executeRaw`
+        INSERT INTO web_inbox_seen ("entryId", "userId")
+        SELECT e.id, ${req.user.id}::int FROM web_inbox_entries e
+        JOIN web_inbox_threads t ON t.id = e."threadId"
+        WHERE t.account = ${req.account} AND t.id = ${threadId}
+          AND NOT e.outgoing AND e.id IN (${Prisma.join(ids)})
+        ON CONFLICT DO NOTHING`;
+      res.sendStatus(204);
+    } catch { res.status(500).json({ error: 'Lecture non enregistrée.' }); }
   });
   router.post('/threads/:id/reply', async (req, res) => {
     const id = Number(req.params.id);

@@ -21,6 +21,18 @@ const label = (t: Thread) => t.name || t.phone || 'Client ' + t.id;
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: true };
+type Unread = { total: number, byThread: Record<number, number> };
+function useUnread(enabled: boolean) {
+  const userId = useAuthStore(s => s.user?.id);
+  return useQuery({
+    queryKey: ['wa-unread', userId], ...fresh, enabled, refetchInterval: 5000,
+    queryFn: async ({ signal }) => (await api.get<Unread>(path + '/unread', { signal, timeout: 6000 })).data
+  }).data;
+}
+
+function unreadLabel(count: number) {
+  return count === 1 ? '1 message non lu en attente de réponse' : count + ' messages non lus en attente de réponse';
+}
 function failure(error: unknown) {
   return isAxiosError(error) && error.response?.data?.error || 'Connexion au serveur interrompue. Vérifiez le dernier échange avant de réessayer.';
 }
@@ -29,6 +41,9 @@ export function WhatsAppShortcut() {
   const dialog = useRef<HTMLDialogElement>(null);
   const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const total = useUnread(true)?.total ?? 0;
+  const title = open ? 'Réduire WhatsApp' : 'Ouvrir les conversations WhatsApp';
+  const description = total > 0 ? title + ' · ' + unreadLabel(total) : title;
   const dismiss = () => {
     setOpen(false);
     launcher.current?.focus({ preventScroll: true });
@@ -64,14 +79,16 @@ export function WhatsAppShortcut() {
     };
   }, [open]);
   return <>
-    <button ref={launcher} type="button" className="wa-launch" aria-label={open ? 'Réduire WhatsApp' : 'Ouvrir les conversations WhatsApp'}
-      title={open ? 'Réduire WhatsApp' : 'Ouvrir WhatsApp'} aria-haspopup="dialog" aria-controls="wa-popup" aria-expanded={open}
+    <button ref={launcher} type="button" className="wa-launch" aria-label={description}
+      title={description} aria-haspopup="dialog" aria-controls="wa-popup" aria-expanded={open}
       onClick={() => open ? dismiss() : setOpen(true)}>
       {open ? <ChevronDown size={30} aria-hidden="true"/> : <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <path d="M5 22.6A13 13 0 1 1 9.7 27.2L3 29l2-6.4Z" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round"/>
         <path fill="currentColor" d="M11.7 8.8c.6 0 .9.2 1.1.8l1.4 3.2c.2.5.1.8-.2 1.2l-1.2 1.4c1.1 2.2 2.7 3.6 5.1 4.6l1.5-1.9c.3-.3.6-.4 1.1-.2l3.2 1.5c.4.2.5.5.5 1 0 2.1-2.1 3.6-4.2 3.5-4.4-.4-11.3-5.9-11.7-11.1-.1-1.8 1.3-4 2.7-4Z"/>
       </svg>}
+      {total > 0 && <span className="wa-count" aria-hidden="true">{total}</span>}
     </button>
+    <span className="sr-only" role="status">{total > 0 ? unreadLabel(total) : ''}</span>
     <dialog ref={dialog} open={open} id="wa-popup" aria-label="Messagerie WhatsApp">
       <WhatsAppInbox active={open} dismiss={dismiss} />
     </dialog>
@@ -80,6 +97,7 @@ export function WhatsAppShortcut() {
 
 export default function WhatsAppInbox({ active = true, dismiss }: { active?: boolean, dismiss?: () => void }) {
   const admin = useAuthStore(s => s.user?.role === 'ADMIN');
+  const unread = useUnread(!dismiss);
   const cache = useQueryClient();
   const status = useQuery({
     queryKey: ['wa-status', admin], ...fresh, enabled: active, refetchInterval: 3000,
@@ -110,7 +128,7 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
     {data?.backupError && <p role="alert" className="wa-error">Sauvegarde de la connexion interrompue. Un nouveau scan pourra être nécessaire au prochain démarrage.</p>}
     {status.isError ? <div className="wa-center"><AlertCircle/>Serveur inaccessible<button className="btn btn-secondary" onClick={() => status.refetch()}>Réessayer</button></div>
       : !data ? <div className="wa-center"><Loader2 className="animate-spin"/>Chargement…</div>
-      : ready ? <Mailbox key={data.number} active={active} />
+      : ready ? <Mailbox key={data.number} active={active} unread={unread?.byThread} />
       : dismiss && admin ? <div className="wa-center"><MonitorSmartphone size={42}/><h2>WhatsApp en attente</h2>
         <p>Connectez le téléphone professionnel pour recevoir les messages de vos clients.</p>
         <Link className="btn btn-primary" to="/whatsapp">Ouvrir la page de connexion</Link></div>
@@ -145,7 +163,7 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
   </div>;
 }
 
-function Mailbox({active}: {active: boolean}) {
+function Mailbox({active, unread = {}}: {active: boolean, unread?: Unread['byThread']}) {
   const [selected, select] = useState<Thread>();
   const [filter, setFilter] = useState(false);
   const [search, setSearch] = useState('');
@@ -176,12 +194,14 @@ function Mailbox({active}: {active: boolean}) {
           <Avatar thread={t}/>
           <span><strong dir="auto">{label(t)}</strong><small>{t.last.outgoing && (t.last.agentName || 'Téléphone') + ' · '}{t.last.text}</small></span>
           <span><time>{date(t.last.sentAt) === date(new Date().toISOString()) ? time(t.last.sentAt) : date(t.last.sentAt).slice(0,-5)}</time>
-            {t.waiting && <i aria-label="À répondre" title="À répondre"/>}</span>
+            {unread[t.id] > 0
+              ? <span className="wa-count" title={unreadLabel(unread[t.id])} aria-label={unreadLabel(unread[t.id])}>{unread[t.id]}</span>
+              : t.waiting && <i aria-label="À répondre" title="Vu, en attente de réponse"/>}</span>
         </button>)}
         {list.data?.more && (limit < 500 ? <button className="btn" onClick={() => setLimit(limit + 50)}>Afficher plus</button> : <p>Précisez la recherche.</p>)}
       </div>
     </aside>
-    {selected ? <Chat key={selected.id} active={active} thread={threads.find(t => t.id === selected.id) || selected} back={() => select(undefined)}/>
+    {selected ? <Chat key={selected.id} active={active} unread={unread[selected.id] || 0} thread={threads.find(t => t.id === selected.id) || selected} back={() => select(undefined)}/>
       : <div className="wa-center"><MessagesSquare size={48}/><h2>Conversations clients</h2>
         <p>{threads.length ? 'Sélectionnez une conversation pour répondre.' : 'Les nouveaux messages privés s’afficheront ici.'}</p></div>}
   </section>;
@@ -191,7 +211,7 @@ function Avatar({thread}: {thread: Thread}) {
   return <span className={'wa-avatar tone-' + thread.id % 3}>{thread.name ? thread.name[0].toUpperCase() : <MessageCircle size={20}/>}</span>;
 }
 
-function Chat({thread, back, active}: {thread: Thread, back: () => void, active: boolean}) {
+function Chat({thread, back, active, unread}: {thread: Thread, back: () => void, active: boolean, unread: number}) {
   const [draft, setDraft] = useState('');
   const [basedOn, setBasedOn] = useState<number>();
   const [limit, setLimit] = useState(60);
@@ -208,11 +228,55 @@ function Chat({thread, back, active}: {thread: Thread, back: () => void, active:
   const last = messages[messages.length - 1]?.id;
   const bottom = () => { if (panel.current) panel.current.scrollTop = panel.current.scrollHeight; };
   useEffect(() => { if (active && nearEnd.current) bottom(); }, [last, active]);
+  const reported = useRef(new Set<number>());
+  useEffect(() => {
+    const log = panel.current;
+    if (!active || !log || !unread || !last) return;
+    const visible = new Set<number>();
+    let timer: number | undefined;
+    let disposed = false;
+    const report = async () => {
+      if (disposed || document.hidden || !document.hasFocus()) return;
+      const ids = [...visible].filter(id => !reported.current.has(id));
+      if (!ids.length) return;
+      ids.forEach(id => reported.current.add(id));
+      try {
+        await api.post(url + '/seen', { ids }, { timeout: 6000 });
+        await cache.invalidateQueries({ queryKey: ['wa-unread'] });
+      } catch {
+        ids.forEach(id => reported.current.delete(id));
+        if (!disposed) timer = window.setTimeout(report, 5000);
+      }
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(report, 350);
+    };
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const id = Number((entry.target as HTMLElement).dataset.incoming);
+        if (entry.isIntersecting && entry.intersectionRect.height > 5) visible.add(id);
+        else visible.delete(id);
+      }
+      schedule();
+    });
+    for (const el of log.querySelectorAll<HTMLElement>('[data-incoming]')) observer.observe(el);
+    document.addEventListener('visibilitychange', schedule);
+    window.addEventListener('focus', schedule);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
+      window.removeEventListener('focus', schedule);
+    };
+  }, [active, unread, last, url, cache, messages.length]);
   const send = useMutation({
     mutationFn: () => api.post(url + '/reply', { text: draft, lastId: basedOn }, { timeout: 30000 }),
     onSuccess: () => { setDraft(''); setBasedOn(undefined); nearEnd.current = true; },
     onSettled: async () => {
-      await Promise.all([cache.invalidateQueries({ queryKey: ['wa-threads'] }), cache.invalidateQueries({ queryKey: ['wa-chat', thread.id] })]);
+      await Promise.all([cache.invalidateQueries({ queryKey: ['wa-threads'] }), cache.invalidateQueries({ queryKey: ['wa-chat', thread.id] }),
+        cache.invalidateQueries({ queryKey: ['wa-unread'] })]);
     }
   });
   const changed = basedOn && last && basedOn !== last;
@@ -230,7 +294,7 @@ function Chat({thread, back, active}: {thread: Thread, back: () => void, active:
       {history.data?.more && limit < 500 && <button className="btn btn-secondary" onClick={() => { nearEnd.current = false; setLimit(limit + 60); }}>Messages précédents</button>}
       {messages.map((m, i) => <div key={m.id}>
         {(!i || date(m.sentAt) !== date(messages[i-1].sentAt)) && <div className="wa-date">{date(m.sentAt)}</div>}
-        <article className={m.outgoing ? 'sent' : ''}>
+        <article className={m.outgoing ? 'sent' : ''} data-incoming={m.outgoing ? undefined : m.id}>
           {m.outgoing && <b>{m.agentName || 'Téléphone'}</b>}
           <p dir="auto">{m.text}</p><time>{time(m.sentAt)}{m.outgoing && <Check size={14}/>}</time>
         </article>
