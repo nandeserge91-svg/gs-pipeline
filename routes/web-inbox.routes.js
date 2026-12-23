@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
 import { WebInbox } from '../services/web-inbox.service.js';
+import { templateRoutes } from './web-inbox-templates.routes.js';
 
 export const inbox = new WebInbox(prisma);
 const admin = authorize('ADMIN');
@@ -16,6 +17,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
     next();
   }, auth, authorize('ADMIN', 'APPELANT'));
 
+  router.use('/templates', templateRoutes(box));
   router.get('/status', (req, res) => res.json(box.status(req.user.role === 'ADMIN')));
   router.get('/unread', async (req, res) => {
     const account = box.account;
@@ -120,6 +122,9 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
     const { text, lastId } = req.body || {};
     if (!positive(id) || !positive(lastId) || typeof text !== 'string' || !text.trim()
       || text.length > 4000 || text.includes('\0')) return res.status(400).json({ error: 'Message invalide.' });
+    if (text.includes('{{') || text.includes('}}')) {
+      return res.status(400).json({ error: 'Complétez les champs de la réponse avant l’envoi.' });
+    }
     try {
       const code = await box.reply(req.account, id, lastId, text.trim(), req.user);
       if (code === 200) return res.json({ ok: true });

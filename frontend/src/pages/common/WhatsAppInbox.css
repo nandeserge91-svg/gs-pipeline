@@ -16,8 +16,8 @@
 .wa-top p,.wa-center p,.wa-scan p,.wa-chat small,.wa-row small,.wa time {color:var(--muted)}
 .wa-top p {margin-top:4px}
 .wa h2 {font-size:23px;font-weight:800}
-.wa-status span,.wa-tools button {border-radius:24px;padding:7px 13px;font-size:13px;font-weight:750;background:#e3eae9;white-space:nowrap}
-.wa-status span:before {content:'';display:inline-block;width:8px;height:8px;background:#798583;border-radius:50%;margin-right:7px}
+.wa-status>span,.wa-tools button {border-radius:24px;padding:7px 13px;font-size:13px;font-weight:750;background:#e3eae9;white-space:nowrap}
+.wa-status>span:before {content:'';display:inline-block;width:8px;height:8px;background:#798583;border-radius:50%;margin-right:7px}
 .wa-status .online,.wa-tools button[aria-pressed=true] {background:#d1f5e5;color:#086055}
 .wa-status .online:before,.wa-row i {background:#109d76}
 .wa-icon {border-radius:12px;display:grid;place-items:center;height:38px;width:38px;background:white;border:1px solid var(--line)}
@@ -85,7 +85,7 @@
   .wa-guide,.wa-scan {padding:22px}
   .wa-guide ol {gap:14px;margin:20px 0}
   .wa-status {gap:5px}
-  .wa-status span {font-size:11px;padding:7px 9px}
+  .wa-status>span {font-size:11px;padding:7px 9px}
   .wa-top p {font-size:11px}
   .wa-box {display:flex;border-radius:16px}
   .wa-list,.wa-chat {width:100%;border:none}

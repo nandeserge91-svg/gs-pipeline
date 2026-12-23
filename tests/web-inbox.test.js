@@ -64,8 +64,8 @@ async function serve(t, box) {
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => { server.close(); await box.stop(); });
-  return (path, role, data) => fetch('http://127.0.0.1:' + server.address().port + path, {
-    method: data ? 'POST' : 'GET', headers: { Role: role || user.role, 'Content-Type': 'application/json' },
+  return (path, role, data, method) => fetch('http://127.0.0.1:' + server.address().port + path, {
+    method: method || (data ? 'POST' : 'GET'), headers: { Role: role || user.role, 'Content-Type': 'application/json' },
     body: JSON.stringify(data)
   });
 }
@@ -185,4 +185,52 @@ test('Stockage cloud chiffré et dissociation sur une archive fictive', async t 
   await assert.rejects(wrongKey.extract({path:join(directory, 'unused.zip')}));
   await restored.disconnect();
   assert.equal(await store.sessionExists(),false);
+});
+
+test('Réponses rapides communes, administration hors connexion et champs obligatoires', async t => {
+  const entries = [];
+  const table = {
+    findMany: async () => entries,
+    create: async ({data}) => {
+      const template = { ...data, version:1, id:1 };
+      entries.push(template);
+      return template;
+    },
+    updateMany: async ({where,data}) => {
+      if (entries[0]?.version !== where.version) return { count:0 };
+      Object.assign(entries[0], {title:data.title,text:data.text,version:where.version+1});
+      return { count:1 };
+    },
+    deleteMany: async ({where}) => {
+      if (entries[0]?.version !== where.version) return { count:0 };
+      entries.pop();
+      return { count:1 };
+    }
+  };
+  const client = new FakeClient();
+  const box = new WebInbox({webInboxTemplate:table}, () => client);
+  const request = await serve(t, box);
+  const path = '/templates';
+  const data = {title:'Prix',text:'Le prix est de {{prix}} F CFA.'};
+  assert.equal((await request(path, 'LIVREUR')).status,403);
+  assert.equal((await request(path, 'APPELANT',data)).status,403);
+  assert.equal((await request(path, 'ADMIN',{...data,title:'  '})).status,400);
+  assert.equal((await request(path, 'ADMIN',{...data,text:'a'.repeat(4001)})).status,400);
+  assert.equal((await request(path, 'ADMIN',data)).status,201);
+  const list = async () => (await (await request(path, 'APPELANT')).json()).templates;
+  assert.equal((await list())[0].text,data.text);
+  const update = {...data,text:'Prix mis à jour',version:1};
+  for (const method of ['PUT','DELETE']) {
+    assert.equal((await request(path+'/1', 'APPELANT',update,method)).status,403);
+  }
+  assert.equal((await request(path+'/1', 'ADMIN',update,'PUT')).status,204);
+  assert.equal((await list())[0].text,update.text);
+  assert.equal((await request(path+'/1', 'ADMIN',update,'PUT')).status,409);
+  assert.equal((await request(path+'/1', 'ADMIN',update,'DELETE')).status,409);
+  assert.equal((await request(path+'/1', 'ADMIN',{version:2},'DELETE')).status,204);
+  assert.deepEqual(await list(),[]);
+  box.connect();
+  client.emit('ready');
+  assert.equal((await request('/threads/1/reply','APPELANT',{lastId:1,text:data.text})).status,400);
+  assert.equal(client.sent.length,0);
 });

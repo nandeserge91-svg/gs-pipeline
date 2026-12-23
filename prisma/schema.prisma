@@ -904,3 +904,12 @@ model WebInboxSession {
 
   @@map("web_inbox_sessions")
 }
+
+model WebInboxTemplate {
+  id       Int    @id @default(autoincrement())
+  title    String @db.VarChar(80)
+  text     String @db.VarChar(4000)
+  version  Int    @default(1)
+
+  @@map("web_inbox_templates")
+}

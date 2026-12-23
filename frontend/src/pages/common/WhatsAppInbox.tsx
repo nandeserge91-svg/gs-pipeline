@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, AlertCircle, Loader2, MessageCircle, MessagesSquare,
-  MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone, X } from 'lucide-react';
+  MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
+import { QuickPicker, TemplateManager } from './WhatsAppReplies';
 import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -13,6 +14,7 @@ type Status = { state: 'offline'|'starting'|'qr'|'syncing'|'ready'|'closing'|'er
 type Message = { id: number, text: string, outgoing: boolean, agentName: string | null, sentAt: string };
 type Thread = { id: number, name: string | null, phone: string | null, waiting: boolean, last: Message };
 const path = '/whatsapp/web';
+const templateField = /\{\{[^{}\n]*\}\}|\{\{|\}\}/;
 const states = {
   offline: 'Déconnecté', starting: 'Connexion…', qr: 'QR code prêt', syncing: 'Synchronisation…',
   ready: 'Connecté', closing: 'Déconnexion…', error: 'Connexion interrompue'
@@ -118,10 +120,11 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
     <header className="wa-top">
       <div><h1>WhatsApp</h1><p>Messagerie partagée {data?.number && ' · ' + data.number}</p></div>
       <div className="wa-status">
+        {!dismiss && admin && <TemplateManager/>}
         <span className={ready ? 'online' : ''}>{status.isError ? 'Hors ligne' : data ? states[data.state] : 'Vérification…'}</span>
         {dismiss && <button type="button" className="wa-icon" onClick={dismiss} aria-label="Réduire WhatsApp" title="Réduire"><X size={20}/></button>}
         {!dismiss && ready && admin && <button className="wa-icon" title="Dissocier le téléphone" aria-label="Dissocier le téléphone"
-          disabled={busy} onClick={() => window.confirm('Dissocier ce téléphone pour toute l’équipe ? L’historique local sera conservé.') && reset()}><Power size={18}/></button>}
+          disabled={busy} onClick={() => window.confirm('Dissocier ce téléphone pour toute l’équipe ? L’historique sera conservé.') && reset()}><Power size={18}/></button>}
       </div>
     </header>
     {(action.isError || data?.warning) && <p role="alert" className="wa-error">{action.isError ? failure(action.error) : 'Un message n’a pas pu être enregistré. Vérifiez les échanges sur le téléphone.'}</p>}
@@ -213,6 +216,8 @@ function Avatar({thread}: {thread: Thread}) {
 
 function Chat({thread, back, active, unread}: {thread: Thread, back: () => void, active: boolean, unread: number}) {
   const [draft, setDraft] = useState('');
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [picker, setPicker] = useState<number>();
   const [basedOn, setBasedOn] = useState<number>();
   const [limit, setLimit] = useState(60);
   const cache = useQueryClient();
@@ -231,7 +236,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const reported = useRef(new Set<number>());
   useEffect(() => {
     const log = panel.current;
-    if (!active || !log || !unread || !last) return;
+    if (!active || picker || !log || !unread || !last) return;
     const visible = new Set<number>();
     let timer: number | undefined;
     let disposed = false;
@@ -270,7 +275,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
       document.removeEventListener('visibilitychange', schedule);
       window.removeEventListener('focus', schedule);
     };
-  }, [active, unread, last, url, cache, messages.length]);
+  }, [active, picker, unread, last, url, cache, messages.length]);
   const send = useMutation({
     mutationFn: () => api.post(url + '/reply', { text: draft, lastId: basedOn }, { timeout: 30000 }),
     onSuccess: () => { setDraft(''); setBasedOn(undefined); nearEnd.current = true; },
@@ -280,8 +285,26 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     }
   });
   const changed = basedOn && last && basedOn !== last;
-  const disabled = !last || history.isError || send.isPending || !draft.trim() || !!changed;
-  return <div className="wa-chat">
+  const field = templateField.exec(draft);
+  const disabled = !last || history.isError || send.isPending || !draft.trim() || !!changed || !!field || !!picker;
+  const focusDraft = (text: string) => {
+    const slot = templateField.exec(text);
+    input.current?.focus({preventScroll:true});
+    input.current?.setSelectionRange(slot?.index ?? text.length, slot ? slot.index + slot[0].length : text.length);
+  };
+  const insert = (text: string) => {
+    const next = draft.trim() ? draft.trimEnd() + '\n' + text : text;
+    if (next.length > 4000) return false;
+    if (!draft.trim()) setBasedOn(picker);
+    setDraft(next);
+    setPicker(undefined);
+    send.reset();
+    requestAnimationFrame(() => focusDraft(next));
+    return true;
+  };
+  return <div className="wa-chat" onKeyDown={e => {
+    if (picker && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPicker(undefined); input.current?.focus(); }
+  }}>
     <header><button className="wa-icon wa-back" onClick={back} aria-label="Retour aux conversations"><ArrowLeft size={20}/></button>
       <Avatar thread={thread}/><div><strong dir="auto">{label(thread)}</strong>
         {thread.name && thread.phone && <small>{thread.phone}</small>}</div>
@@ -304,8 +327,14 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     {send.isError && !changed && <p role="alert" className="wa-error">{failure(send.error)}</p>}
     {changed && !send.isPending && <div role="alert" className="wa-error">Nouveau message. Relisez l’échange avant d’envoyer.
       <button onClick={() => { bottom(); setBasedOn(last); send.reset(); }}><ChevronDown size={16}/> J’ai vérifié</button></div>}
+    {picker && <QuickPicker close={() => setPicker(undefined)} onInsert={insert}/>}
+    <div className="wa-quick-bar">
+      <button type="button" className="wa-quick-trigger" aria-expanded={!!picker} disabled={!last || send.isPending}
+        onClick={() => setPicker(picker ? undefined : last)}><Zap size={15}/> Réponses rapides</button>
+      {field && <button type="button" className="wa-fill" onClick={() => focusDraft(draft)}>Compléter {field[0]}</button>}
+    </div>
     <form onSubmit={e => { e.preventDefault(); if (!disabled) send.mutate(); }}>
-      <textarea rows={2} maxLength={4000} disabled={!last || send.isPending} aria-label="Votre réponse" placeholder="Écrire une réponse…"
+      <textarea ref={input} rows={2} maxLength={4000} disabled={!last || send.isPending} aria-label="Votre réponse" placeholder="Écrire une réponse…"
         value={draft} onChange={e => { if (!draft || !e.target.value) setBasedOn(e.target.value ? last : undefined); setDraft(e.target.value); }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault(); e.currentTarget.form?.requestSubmit();
