@@ -95,3 +95,45 @@
   .wa-chat textarea {font-size:16px}
   .wa-log article {max-width:90%}
 }
+
+/* Accès rapide depuis les pages de travail */
+.wa-launch {
+  position:fixed; z-index:35;
+  right:max(22px,env(safe-area-inset-right)); bottom:calc(22px + env(safe-area-inset-bottom));
+  display:grid; place-items:center; width:58px; height:58px;
+  border:2px solid white; border-radius:50%; color:white;
+  background:linear-gradient(145deg,#25d366,#08a85b);
+  box-shadow:0 5px 18px #075b4536,0 1px 4px #075b4530;
+}
+.wa-launch:hover {background:#079d54;box-shadow:0 6px 22px #075b4552}
+.ag-content:has(+ .wa-launch) {padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.ag-menu-open .wa-launch {visibility:hidden}
+body:has(#wa-popup[open]) {overflow:hidden}
+#wa-popup {
+  position:fixed; inset:auto max(22px,env(safe-area-inset-right)) calc(22px + env(safe-area-inset-bottom)) auto;
+  margin:0; padding:0; border:0; border-radius:22px; width:410px; height:min(650px,calc(100dvh - 44px));
+  max-width:calc(100vw - 44px); max-height:none; color:var(--ag-ink); box-shadow:0 14px 55px #09282338;
+}
+#wa-popup::backdrop {background:#081f241f}
+#wa-popup .wa {height:100%;min-height:0;gap:0}
+#wa-popup .wa-top {padding:14px 16px;gap:6px;background:#086b5c;color:white}
+#wa-popup h1 {font-size:20px}
+#wa-popup .wa-top p {font-size:11px;color:#d4f9ec}
+#wa-popup .wa-status {gap:6px}
+#wa-popup .wa-status span {font-size:11px;padding:6px 9px;color:var(--ag-ink)}
+#wa-popup .wa-status .wa-icon {border:none;background:#ffffff1c}
+#wa-popup .wa-status .wa-icon:hover {background:#ffffff38}
+#wa-popup .wa-center {border:none;border-radius:0;min-height:0;overflow:auto}
+#wa-popup .wa-box {display:flex;border:0;border-radius:0}
+#wa-popup .wa-list,#wa-popup .wa-chat {width:100%;border:0}
+#wa-popup .wa-box.viewing .wa-list,#wa-popup .wa-box .wa-center {display:none}
+#wa-popup .wa-back {display:grid;flex:none}
+#wa-popup .wa-chat header,#wa-popup .wa-chat form {padding:10px;gap:8px}
+#wa-popup .wa-log {padding:8px 14px 16px}
+#wa-popup .wa-log article {max-width:90%}
+@media(max-width:540px) {
+  .wa-launch {width:52px;height:52px;right:14px;bottom:calc(14px + env(safe-area-inset-bottom))}
+  #wa-popup {inset:auto 0 0;width:100vw;max-width:none;height:calc(100dvh - env(safe-area-inset-top));border-radius:0;padding-bottom:env(safe-area-inset-bottom)}
+  #wa-popup .wa-top {padding:11px}
+  #wa-popup .wa-top p {max-width:42vw}
+}

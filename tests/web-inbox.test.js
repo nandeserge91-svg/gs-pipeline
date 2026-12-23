@@ -2,13 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import express from 'express';
-import { WebInbox, parseEvent } from '../services/web-inbox.service.js';
+import { InboxClient, WebInbox, parseEvent } from '../services/web-inbox.service.js';
 import { webInboxRoutes } from '../routes/web-inbox.routes.js';
 
 const customer = '2250100000000@c.us';
 const account = '2250700000000@c.us';
 const sample = { from: customer, type: 'chat', body: 'Bonjour', id: { id: 'client-1' }, timestamp: 1780000000 };
 const user = { id: 1, prenom: 'Awa', nom: 'Test', role: 'APPELANT' };
+
+test('Pas de réouverture après déconnexion ni de rejet non géré sur fermeture de Chrome', async () => {
+  const client = new InboxClient();
+  const page = new EventEmitter();
+  client.pupPage = page;
+  page.isClosed = () => false;
+  let reads = 0;
+  page.evaluate = async () => { reads++; throw new Error('detached Frame'); };
+  client._registerFramenavigatedHandler();
+  const navigate = page.listeners('framenavigated')[0];
+  const logout = once(client, 'disconnected');
+  await navigate({parentFrame: () => null, url: () => '?post_logout=1'});
+  assert.deepEqual(await logout, ['LOGOUT']);
+  assert.equal(reads, 0);
+  const failure = once(client, 'inbox_navigation_error');
+  await navigate({parentFrame: () => null, url: () => '/'});
+  await failure;
+  assert.equal(reads, 1);
+});
 
 class FakeClient extends EventEmitter {
   info = { wid: { _serialized: account } };

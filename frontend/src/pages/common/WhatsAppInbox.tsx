@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, AlertCircle, Loader2, MessageCircle, MessagesSquare,
-  MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone } from 'lucide-react';
+  MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone, X } from 'lucide-react';
 import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -24,11 +25,30 @@ function failure(error: unknown) {
   return isAxiosError(error) && error.response?.data?.error || 'Connexion au serveur interrompue. Vérifiez le dernier échange avant de réessayer.';
 }
 
-export default function WhatsAppInbox() {
+export function WhatsAppShortcut() {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="wa-launch" aria-label="Ouvrir les conversations WhatsApp"
+      title="Ouvrir WhatsApp" aria-haspopup="dialog" aria-controls="wa-popup" aria-expanded={open}
+      onClick={() => { dialog.current?.showModal(); setOpen(true); }}>
+      <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <path d="M5 22.6A13 13 0 1 1 9.7 27.2L3 29l2-6.4Z" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round"/>
+        <path fill="currentColor" d="M11.7 8.8c.6 0 .9.2 1.1.8l1.4 3.2c.2.5.1.8-.2 1.2l-1.2 1.4c1.1 2.2 2.7 3.6 5.1 4.6l1.5-1.9c.3-.3.6-.4 1.1-.2l3.2 1.5c.4.2.5.5.5 1 0 2.1-2.1 3.6-4.2 3.5-4.4-.4-11.3-5.9-11.7-11.1-.1-1.8 1.3-4 2.7-4Z"/>
+      </svg>
+    </button>
+    <dialog ref={dialog} id="wa-popup" aria-label="Messagerie WhatsApp" onClose={() => setOpen(false)}
+      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+      <WhatsAppInbox active={open} dismiss={() => dialog.current?.close()} />
+    </dialog>
+  </>;
+}
+
+export default function WhatsAppInbox({ active = true, dismiss }: { active?: boolean, dismiss?: () => void }) {
   const admin = useAuthStore(s => s.user?.role === 'ADMIN');
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['wa-status', admin], ...fresh, refetchInterval: 3000,
+    queryKey: ['wa-status', admin], ...fresh, enabled: active, refetchInterval: 3000,
     queryFn: async ({ signal }) => (await api.get<Status>(path + '/status', { signal, timeout: 6000 })).data
   });
   const action = useMutation({
@@ -47,7 +67,8 @@ export default function WhatsAppInbox() {
       <div><h1>WhatsApp</h1><p>Messagerie partagée {data?.number && ' · ' + data.number}</p></div>
       <div className="wa-status">
         <span className={ready ? 'online' : ''}>{status.isError ? 'Hors ligne' : data ? states[data.state] : 'Vérification…'}</span>
-        {ready && admin && <button className="wa-icon" title="Dissocier le téléphone" aria-label="Dissocier le téléphone"
+        {dismiss && <button type="button" className="wa-icon" onClick={dismiss} aria-label="Réduire WhatsApp" title="Réduire"><X size={20}/></button>}
+        {!dismiss && ready && admin && <button className="wa-icon" title="Dissocier le téléphone" aria-label="Dissocier le téléphone"
           disabled={busy} onClick={() => window.confirm('Dissocier ce téléphone pour toute l’équipe ? L’historique local sera conservé.') && reset()}><Power size={18}/></button>}
       </div>
     </header>
@@ -55,7 +76,10 @@ export default function WhatsAppInbox() {
     {data?.backupError && <p role="alert" className="wa-error">Sauvegarde de la connexion interrompue. Un nouveau scan pourra être nécessaire au prochain démarrage.</p>}
     {status.isError ? <div className="wa-center"><AlertCircle/>Serveur inaccessible<button className="btn btn-secondary" onClick={() => status.refetch()}>Réessayer</button></div>
       : !data ? <div className="wa-center"><Loader2 className="animate-spin"/>Chargement…</div>
-      : ready ? <Mailbox key={data.number} />
+      : ready ? <Mailbox key={data.number} active={active} />
+      : dismiss && admin ? <div className="wa-center"><MonitorSmartphone size={42}/><h2>WhatsApp en attente</h2>
+        <p>Connectez le téléphone professionnel pour recevoir les messages de vos clients.</p>
+        <Link className="btn btn-primary" to="/whatsapp">Ouvrir la page de connexion</Link></div>
       : !admin ? <div className="wa-center"><MonitorSmartphone size={42}/><h2>WhatsApp en attente</h2>
         <p>Un administrateur doit connecter le téléphone professionnel.<br/>Les conversations apparaîtront ici automatiquement.</p></div>
       : <section className="wa-pair">
@@ -87,7 +111,7 @@ export default function WhatsAppInbox() {
   </div>;
 }
 
-function Mailbox() {
+function Mailbox({active}: {active: boolean}) {
   const [selected, select] = useState<Thread>();
   const [filter, setFilter] = useState(false);
   const [search, setSearch] = useState('');
@@ -98,7 +122,7 @@ function Mailbox() {
     return () => window.clearTimeout(timer);
   }, [search]);
   const list = useQuery({
-    queryKey: ['wa-threads', q, filter, limit], ...fresh, refetchInterval: 4500,
+    queryKey: ['wa-threads', q, filter, limit], ...fresh, enabled: active, refetchInterval: 4500,
     queryFn: async ({ signal }) => (await api.get<{threads: Thread[], more: boolean}>(path + '/threads',
       { signal, params: { q, waiting: filter, limit }, timeout: 10000 })).data
   });
@@ -123,7 +147,7 @@ function Mailbox() {
         {list.data?.more && (limit < 500 ? <button className="btn" onClick={() => setLimit(limit + 50)}>Afficher plus</button> : <p>Précisez la recherche.</p>)}
       </div>
     </aside>
-    {selected ? <Chat key={selected.id} thread={threads.find(t => t.id === selected.id) || selected} back={() => select(undefined)}/>
+    {selected ? <Chat key={selected.id} active={active} thread={threads.find(t => t.id === selected.id) || selected} back={() => select(undefined)}/>
       : <div className="wa-center"><MessagesSquare size={48}/><h2>Conversations clients</h2>
         <p>{threads.length ? 'Sélectionnez une conversation pour répondre.' : 'Les nouveaux messages privés s’afficheront ici.'}</p></div>}
   </section>;
@@ -133,7 +157,7 @@ function Avatar({thread}: {thread: Thread}) {
   return <span className={'wa-avatar tone-' + thread.id % 3}>{thread.name ? thread.name[0].toUpperCase() : <MessageCircle size={20}/>}</span>;
 }
 
-function Chat({thread, back}: {thread: Thread, back: () => void}) {
+function Chat({thread, back, active}: {thread: Thread, back: () => void, active: boolean}) {
   const [draft, setDraft] = useState('');
   const [basedOn, setBasedOn] = useState<number>();
   const [limit, setLimit] = useState(60);
@@ -142,14 +166,14 @@ function Chat({thread, back}: {thread: Thread, back: () => void}) {
   const nearEnd = useRef(true);
   const url = path + '/threads/' + thread.id;
   const history = useQuery({
-    queryKey: ['wa-chat', thread.id, limit], ...fresh, refetchInterval: 3000,
+    queryKey: ['wa-chat', thread.id, limit], ...fresh, enabled: active, refetchInterval: 3000,
     queryFn: async ({ signal }) => (await api.get<{messages: Message[], more: boolean}>(url,
       { signal, params: { limit }, timeout: 10000 })).data
   });
   const messages = history.data?.messages || [];
   const last = messages[messages.length - 1]?.id;
   const bottom = () => { if (panel.current) panel.current.scrollTop = panel.current.scrollHeight; };
-  useEffect(() => { if (nearEnd.current) bottom(); }, [last]);
+  useEffect(() => { if (active && nearEnd.current) bottom(); }, [last, active]);
   const send = useMutation({
     mutationFn: () => api.post(url + '/reply', { text: draft, lastId: basedOn }, { timeout: 30000 }),
     onSuccess: () => { setDraft(''); setBasedOn(undefined); nearEnd.current = true; },

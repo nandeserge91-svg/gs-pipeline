@@ -28,6 +28,7 @@ import {
   UserCheck
 } from 'lucide-react';
 import './Layout.css';
+import { WhatsAppShortcut } from '@/pages/common/WhatsAppInbox';
 import { useAuthStore } from '@/store/authStore';
 
 interface LayoutProps {
@@ -123,7 +124,8 @@ export default function Layout({ children }: LayoutProps) {
   };
 
   const navigationItems = getNavigationItems();
-  if (import.meta.env.VITE_WHATSAPP_WEB !== 'false' && (user?.role === 'ADMIN' || user?.role === 'APPELANT')) {
+  const canChat = import.meta.env.VITE_WHATSAPP_WEB !== 'false' && (user?.role === 'ADMIN' || user?.role === 'APPELANT');
+  if (canChat) {
     const item = { icon: MessageCircle, label: 'WhatsApp', path: '/whatsapp' };
     if (import.meta.env.VITE_INBOX_ONLY === 'true') navigationItems.splice(0, navigationItems.length, item);
     else navigationItems.splice(2, 0, item);
@@ -218,6 +220,7 @@ export default function Layout({ children }: LayoutProps) {
         </footer>
       </aside>
       <main className="ag-content">{children}</main>
+      {canChat && !/^\/whatsapp\/?$/i.test(location.pathname) && <WhatsAppShortcut key={user.id} />}
     </div>
   );
 }

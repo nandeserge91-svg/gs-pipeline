@@ -54,6 +54,29 @@ export function saveEvent(db, account, event, agent) {
   });
 }
 
+// whatsapp-web.js 1.34.8 réinjecte la page après LOGOUT même si le client
+// vient d'être détruit. Ici une déconnexion termine la session de la boîte.
+export class InboxClient extends web.Client {
+  _registerFramenavigatedHandler() {
+    if (this._framenavigatedRegistered) return;
+    this._framenavigatedRegistered = true;
+    const page = this.pupPage;
+    page.on('framenavigated', async frame => {
+      try {
+        if (page.isClosed() || frame.parentFrame() !== null) return;
+        if (this.lastLoggedOut || frame.url().includes('post_logout=1')) {
+          this.emit('disconnected', 'LOGOUT');
+          return;
+        }
+        const loaded = await page.evaluate(() => typeof window.WWebJS !== 'undefined');
+        if (!loaded && !page.isClosed()) await this.inject();
+      } catch {
+        if (!page.isClosed()) this.emit('inbox_navigation_error');
+      }
+    });
+  }
+}
+
 function createClient(store) {
   const chrome = [process.env.WA_CHROME_PATH,
     'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -69,7 +92,7 @@ function createClient(store) {
     puppeteer.env = { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'C.UTF-8' };
     puppeteer.args = ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'];
   }
-  return new web.Client({
+  return new InboxClient({
     authStrategy, puppeteer,
     webVersionCache: { type: 'none' }, qrMaxRetries: 6, authTimeoutMs: 90000
   });
@@ -164,7 +187,8 @@ export class WebInbox {
     });
     client.on('inbox_backup_error', () => { if (current()) this.backupError = true; });
     client.on('auth_failure', fail);
-    client.on('disconnected', () => { if (current()) void this.stop(); });
+    client.on('inbox_navigation_error', fail);
+    client.on('disconnected', reason => { if (current()) void this.stop(false, 'offline', reason === 'LOGOUT'); });
     this.qrRevision = 0;
     // Le lancement de Chrome peut se terminer après une annulation immédiate.
     let attached = false;
@@ -183,7 +207,7 @@ export class WebInbox {
     });
   }
 
-  async stop(logout = false, next = 'offline') {
+  async stop(logout = false, next = 'offline', revoked = false) {
     clearTimeout(this.restore);
     const client = this.client;
     if (!client) return;
@@ -194,11 +218,12 @@ export class WebInbox {
     try {
       if (logout && ready) await client.logout();
       else await client.destroy();
+      if (revoked) await client.authStrategy.logout();
     } catch {
       await client.destroy().catch(() => {});
       next = 'error';
     }
-    if (logout && this.store) {
+    if ((logout || revoked) && this.store) {
       try { await this.store.delete(); } catch { next = 'error'; }
     }
     this.state = next;
