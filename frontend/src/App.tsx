@@ -10,10 +10,13 @@ import StockDashboard from './pages/stock/Dashboard';
 import AppelantDashboard from './pages/appelant/Dashboard';
 import LivreurDashboard from './pages/livreur/Dashboard';
 import Layout from './components/Layout';
+import WhatsAppInbox from './pages/common/WhatsAppInbox';
 
 function App() {
   const { isAuthenticated, isLoading, restoreFailed, loadUser, logout, user } = useAuthStore();
   const queryClient = useQueryClient();
+  const inbox = import.meta.env.VITE_WHATSAPP_WEB !== 'false' && (user?.role === 'APPELANT' || user?.role === 'ADMIN');
+  const inboxOnly = inbox && import.meta.env.VITE_INBOX_ONLY === 'true';
 
   useEffect(() => watchSession(() => queryClient.clear()), [queryClient]);
 
@@ -54,9 +57,12 @@ function App() {
             isAuthenticated ? (
               <Layout>
                 <Routes>
+                  {inbox && <Route path="/whatsapp" element={<WhatsAppInbox key={user.id} />} />}
+                  {inboxOnly && <Route path="*" element={<Navigate to="/whatsapp" replace />} />}
                   <Route
                     path="/"
                     element={
+                      inboxOnly ? <Navigate to="/whatsapp" replace /> :
                       user?.role === 'ADMIN' ? <Navigate to="/admin" /> :
                       user?.role === 'GESTIONNAIRE' ? <Navigate to="/gestionnaire" /> :
                       user?.role === 'GESTIONNAIRE_STOCK' ? <Navigate to="/stock" /> :
@@ -65,7 +71,7 @@ function App() {
                       <Navigate to="/login" />
                     }
                   />
-                  {user?.role === 'ADMIN' && (
+                  {!inboxOnly && user?.role === 'ADMIN' && (
                     <Route path="/admin/*" element={<AdminDashboard />} />
                   )}
                   {user?.role === 'GESTIONNAIRE' && (
@@ -74,13 +80,13 @@ function App() {
                   {user?.role === 'GESTIONNAIRE_STOCK' && (
                     <Route path="/stock/*" element={<StockDashboard />} />
                   )}
-                  {user?.role === 'APPELANT' && (
+                  {!inboxOnly && user?.role === 'APPELANT' && (
                     <Route path="/appelant/*" element={<AppelantDashboard />} />
                   )}
                   {user?.role === 'LIVREUR' && (
                     <Route path="/livreur/*" element={<LivreurDashboard />} />
                   )}
-                  <Route path="*" element={<Navigate to="/" />} />
+                  {!inboxOnly && <Route path="*" element={<Navigate to="/" />} />}
                 </Routes>
               </Layout>
             ) : (

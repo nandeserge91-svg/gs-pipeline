@@ -47,3 +47,8 @@ prisma-client.js
 # Cache
 .cache/
 frontend/.vite/
+
+# Messagerie locale et profil Chrome privé
+.af-local/
+.wwebjs_auth/
+.wwebjs_cache/

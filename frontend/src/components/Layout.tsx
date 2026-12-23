@@ -8,6 +8,7 @@ import {
   Truck, 
   BarChart3,
   Phone,
+  MessageCircle,
   Package,
   Warehouse,
   TrendingUp,
@@ -122,6 +123,11 @@ export default function Layout({ children }: LayoutProps) {
   };
 
   const navigationItems = getNavigationItems();
+  if (import.meta.env.VITE_WHATSAPP_WEB !== 'false' && (user?.role === 'ADMIN' || user?.role === 'APPELANT')) {
+    const item = { icon: MessageCircle, label: 'WhatsApp', path: '/whatsapp' };
+    if (import.meta.env.VITE_INBOX_ONLY === 'true') navigationItems.splice(0, navigationItems.length, item);
+    else navigationItems.splice(2, 0, item);
+  }
   const roleLabel =
     user?.role === 'ADMIN' ? 'Administration' :
     user?.role === 'GESTIONNAIRE' ? 'Gestion' :

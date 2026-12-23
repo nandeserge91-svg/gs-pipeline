@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!server.js
+!config/**
+!jobs/**
+!middlewares/**
+!prisma/**
+!routes/**
+!services/**
+!utils/**
+!scripts/cleanup-old-attendance.js
+!scripts/generate-daily-absences.js
+**/.env*
+**/node_modules
+**/.af-local
+scripts/inbox-local.js

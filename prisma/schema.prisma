@@ -851,3 +851,43 @@ model ClosedDelivery {
   @@index([day])
   @@map("closed_deliveries")
 }
+
+// Boîte WhatsApp Web séparée du bot et des notifications de livraison.
+model WebInboxThread {
+  id        Int      @id @default(autoincrement())
+  account   String
+  chat      String
+  name      String?
+  waiting   Boolean  @default(true)
+  updatedAt DateTime @updatedAt
+  entries   WebInboxEntry[]
+
+  @@unique([account, chat])
+  @@index([account, updatedAt])
+  @@map("web_inbox_threads")
+}
+
+model WebInboxEntry {
+  id        Int            @id @default(autoincrement())
+  threadId  Int
+  thread    WebInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  remoteId  String
+  outgoing  Boolean
+  text      String
+  agentId   Int?
+  agentName String?
+  sentAt    DateTime
+
+  @@unique([threadId, remoteId])
+  @@index([threadId, id])
+  @@map("web_inbox_entries")
+}
+
+// Sauvegarde chiffrée de la connexion de la boîte partagée sur stockage éphémère.
+model WebInboxSession {
+  id        String   @id
+  encrypted Bytes
+  updatedAt DateTime @updatedAt
+
+  @@map("web_inbox_sessions")
+}

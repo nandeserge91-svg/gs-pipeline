@@ -69,6 +69,28 @@ app.use('/api/sms-settings', smsSettingsRoutes); // ⚙️ Routes paramètres SM
 app.use('/api/meta-settings', metaSettingsRoutes);
 app.use('/api/sms-templates', smsTemplatesRoutes); // 📝 Routes templates SMS
 app.use('/api/whatsapp/wasender', wasenderWebhookRoutes); // Statuts de livraison WaSenderAPI
+if (process.env.WHATSAPP_WEB_ENABLED !== 'false') {
+  const { inbox, webInboxRoutes } = await import('./routes/web-inbox.routes.js');
+  const cloud = process.env.WA_CONTAINER === 'true';
+  if (cloud) {
+    try {
+      inbox.enableCloud();
+    } catch {
+      // Un incident de messagerie ne doit pas empêcher le traitement des commandes.
+      console.error('Initialisation de la messagerie WhatsApp indisponible');
+      inbox.state = 'error';
+    }
+    process.once('SIGTERM', async () => {
+      setTimeout(() => process.exit(0), 5000).unref();
+      try { await inbox.stop(); } finally { process.exit(0); }
+    });
+  }
+  app.use('/api/whatsapp/web', (req, res, next) => {
+    if (cloud && !inbox.store) return res.status(503).json({ error: 'Messagerie indisponible.' });
+    if (cloud || ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)) return next();
+    res.sendStatus(403);
+  }, webInboxRoutes());
+}
 app.use('/api/attendance', attendanceRoutes); // 📍 Routes pointage géolocalisé
 app.use('/api/stock-analysis', stockAnalysisRoutes); // 📊 Routes analyse stock en livraison
 

@@ -1,0 +1,97 @@
+.wa {
+  --teal:#087876;
+  --line:#e0e8e6;
+  --muted:#596967;
+  display:flex;
+  flex-direction:column;
+  gap:20px;
+  height:calc(100dvh - clamp(44px,4.6vw,84px));
+  min-height:470px;
+  font-size:14px;
+}
+.wa-top,.wa-status,.wa-chat header,.wa-chat form,.wa-tools label,.wa-note,.wa-tag,.wa-error button {
+  display:flex; align-items:center; gap:12px;
+}
+.wa-top {justify-content:space-between}
+.wa-top p,.wa-center p,.wa-scan p,.wa-chat small,.wa-row small,.wa time {color:var(--muted)}
+.wa-top p {margin-top:4px}
+.wa h2 {font-size:23px;font-weight:800}
+.wa-status span,.wa-tools button {border-radius:24px;padding:7px 13px;font-size:13px;font-weight:750;background:#e3eae9;white-space:nowrap}
+.wa-status span:before {content:'';display:inline-block;width:8px;height:8px;background:#798583;border-radius:50%;margin-right:7px}
+.wa-status .online,.wa-tools button[aria-pressed=true] {background:#d1f5e5;color:#086055}
+.wa-status .online:before,.wa-row i {background:#109d76}
+.wa-icon {border-radius:12px;display:grid;place-items:center;height:38px;width:38px;background:white;border:1px solid var(--line)}
+.wa-icon:hover {background:#e0eeee}
+.wa-pair,.wa-box,.wa-center {border:1px solid var(--line);border-radius:22px;overflow:hidden;background:white;box-shadow:0 8px 32px #183e3905}
+.wa-pair {display:grid;grid-template-columns:1.35fr 1fr;margin:auto;max-width:1060px;flex-shrink:0}
+.wa-guide {padding:clamp(26px,4vw,68px)}
+.wa-tag {color:var(--teal);font-size:11px;letter-spacing:.11em;font-weight:850;gap:7px;margin-bottom:16px}
+.wa-guide h2 {font-size:clamp(25px,2.3vw,36px);line-height:1.18;max-width:380px}
+.wa-guide ol {counter-reset:step;display:grid;gap:22px;margin:32px 0}
+.wa-guide li {position:relative;padding-left:44px;line-height:1.65}
+.wa-guide li:before {counter-increment:step;content:counter(step);position:absolute;inset:0 auto auto 0;border-radius:50%;background:#def5ee;color:#086055;display:grid;place-items:center;width:30px;height:30px;font-weight:850}
+.wa-note {align-items:flex-start;padding-top:20px;border-top:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.6}
+.wa-note svg {color:var(--teal);flex:none}
+.wa-scan,.wa-center {display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;gap:16px;padding:30px}
+.wa-scan {background-color:#e6f5ef;background-image:radial-gradient(#b7dbcd 0.65px, transparent 0.8px);background-size:16px 16px}
+.wa-scan p,.wa-center p {max-width:300px;line-height:1.6;font-size:13px}
+.wa-scan img,.wa-art {border-radius:20px;box-shadow:0 10px 32px #20414612}
+.wa-art {color:var(--teal);padding:28px;background:#fff;outline:8px solid #ffffff59;margin-bottom:16px}
+.wa-scan .btn {padding:13px 24px}
+.wa-center {flex:1;min-height:280px}
+.wa-center svg {color:var(--teal)}
+.wa-box {display:grid;grid-template-columns:clamp(295px,31%,420px) minmax(0,1fr);flex:1;min-height:0}
+.wa-box .wa-center {border:none;border-radius:0;background:#f7fbfa}
+.wa-list,.wa-chat {display:flex;flex-direction:column;min-width:0;min-height:0}
+.wa-list {border-right:1px solid var(--line)}
+.wa-tools {padding:18px;border-bottom:1px solid var(--line)}
+.wa-tools label {background:#f1f5f5;border-radius:12px;color:var(--muted);padding:11px 14px}
+.wa-tools input {min-width:0;background:transparent;width:100%;outline:none}
+.wa-tools label:focus-within {box-shadow:0 0 0 2px var(--teal)}
+.wa-tools button {background:#f3f6f6;margin:13px 6px 0 0}
+.wa-items,.wa-log {overflow-y:auto;flex:1;overscroll-behavior:contain}
+.wa-items>p,.wa-log>p {padding:22px;color:var(--muted);text-align:center}
+.wa-row {padding:16px;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:11px;width:100%;border-bottom:1px solid #edf2f1;text-align:left}
+.wa-avatar {display:grid;place-items:center;font-weight:800;width:41px;height:41px;border-radius:50%;background:#d7ebff;color:#224360;flex:none}
+.wa-avatar.tone-1 {background:#e9e2ff;color:#594395}
+.wa-avatar.tone-2 {background:#d0f6df;color:#1d6247}
+.wa-row:hover {background:#f7faf9}
+.wa-row[aria-current=true] {background:#e4f6f0;box-shadow:inset 3px 0 var(--teal)}
+.wa-row strong,.wa-row small,.wa-chat header strong,.wa-chat header small {display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.wa-row small {margin-top:4px;font-size:13px}
+.wa-row i {display:block;border-radius:50%;width:9px;height:9px;margin:7px 0 0 auto}
+.wa time {font-size:11px}
+.wa-chat header {padding:15px 22px;border-bottom:1px solid var(--line)}
+.wa-chat header div {min-width:0}
+.wa-back {display:none}
+.wa-log {padding:10px clamp(15px,3vw,50px) 22px;background:#eff5f3}
+.wa-log>button,.wa-date {display:block;margin:14px auto;font-size:12px}
+.wa-date {width:fit-content;padding:4px 12px;background:#ffffffc9;color:#485654;border-radius:20px}
+.wa-log article {background:white;padding:10px 14px 6px;max-width:80%;width:fit-content;border-radius:4px 15px 15px;margin-top:7px;box-shadow:0 1px 2px #19393314;overflow-wrap:anywhere}
+.wa-log article.sent {background:#d0f4df;border-radius:15px 4px 15px 15px;margin-left:auto}
+.wa-log b {font-size:12px;color:#126448}
+.wa-log article p {white-space:pre-wrap;line-height:1.6}
+.wa-log time {display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-top:4px}
+.wa-chat form {padding:14px 18px;border-top:1px solid var(--line)}
+.wa-chat textarea {resize:none;flex:1;min-width:0;border:1px solid var(--line);border-radius:15px;padding:10px 14px}
+.wa-chat form button {display:grid;place-items:center;padding:0;width:46px;height:46px;border-radius:50%}
+.wa-error {background:#fff3dc;color:#7d4210;padding:12px;font-size:13px}
+.wa-error button {display:inline-flex;font-weight:bold;padding:4px}
+@media(max-width:1023px) {
+  .wa {height:calc(100dvh - 100px);gap:14px}
+}
+@media(max-width:740px) {
+  .wa-pair {display:flex;flex-direction:column;width:100%}
+  .wa-guide,.wa-scan {padding:22px}
+  .wa-guide ol {gap:14px;margin:20px 0}
+  .wa-status {gap:5px}
+  .wa-status span {font-size:11px;padding:7px 9px}
+  .wa-top p {font-size:11px}
+  .wa-box {display:flex;border-radius:16px}
+  .wa-list,.wa-chat {width:100%;border:none}
+  .wa-box.viewing .wa-list,.wa-box .wa-center {display:none}
+  .wa-back {display:grid;flex:none}
+  .wa-chat header,.wa-chat form {padding:10px;gap:8px}
+  .wa-chat textarea {font-size:16px}
+  .wa-log article {max-width:90%}
+}

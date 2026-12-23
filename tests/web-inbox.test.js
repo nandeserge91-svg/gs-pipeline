@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import express from 'express';
+import { WebInbox, parseEvent } from '../services/web-inbox.service.js';
+import { webInboxRoutes } from '../routes/web-inbox.routes.js';
+
+const customer = '2250100000000@c.us';
+const account = '2250700000000@c.us';
+const sample = { from: customer, type: 'chat', body: 'Bonjour', id: { id: 'client-1' }, timestamp: 1780000000 };
+const user = { id: 1, prenom: 'Awa', nom: 'Test', role: 'APPELANT' };
+
+class FakeClient extends EventEmitter {
+  info = { wid: { _serialized: account } };
+  sent = [];
+  async initialize() {}
+  async destroy() { this.closed = true; }
+  async logout() { this.loggedOut = true; }
+  async sendMessage(to, body) {
+    this.sent.push({to, body});
+    const msg = { to, body, fromMe: true, type: 'chat', id: { id: 'agent-' + this.sent.length } };
+    this.emit('message_create', msg);
+    return msg;
+  }
+}
+
+test('Seuls les messages privés sont reçus, sans contenu multimédia', () => {
+  assert.equal(parseEvent(sample).entry.text, 'Bonjour');
+  for (const from of ['123456789@g.us', 'status@broadcast', '123456@newsletter', 'nobody', undefined]) {
+    assert.equal(parseEvent({...sample, from}), undefined);
+  }
+  assert.equal(parseEvent({...sample, broadcast:true}), undefined);
+  assert.equal(parseEvent({...sample, rawData:{isViewOnce:true}}), undefined);
+  assert.equal(parseEvent({...sample, type:'notification_template'}), undefined);
+  assert.equal(parseEvent({...sample, from:'123456@lid'}).chat, '123456@lid');
+  assert.match(parseEvent({...sample, type:'ptt', body:''}).entry.text, /Message vocal/);
+});
+
+async function serve(t, box) {
+  const app = express();
+  app.use(express.json(), webInboxRoutes(box, (req,res,next) => {
+    req.user = {...user, role: req.get('Role') || user.role};
+    next();
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => { server.close(); await box.stop(); });
+  return (path, role, data) => fetch('http://127.0.0.1:' + server.address().port + path, {
+    method: data ? 'POST' : 'GET', headers: { Role: role || user.role, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+}
+
+test('QR réservé à l’admin, non mis en cache, retiré après la connexion', async t => {
+  const client = new FakeClient();
+  const box = new WebInbox(null, () => client);
+  const request = await serve(t, box);
+  assert.equal((await request('/status','LIVREUR')).status, 403);
+  assert.equal((await request('/connect','APPELANT',{})).status, 403);
+  assert.equal((await request('/threads')).status, 503);
+  await request('/connect','ADMIN',{});
+  await client.listeners('qr')[0]('faux-code');
+  const response = await request('/status','ADMIN');
+  assert.match(response.headers.get('cache-control'), /no-store/);
+  assert.match((await response.json()).qr, /^data:image\/png/);
+  assert.equal((await (await request('/status')).json()).qr, undefined);
+  client.emit('ready');
+  assert.equal(box.status(true).qr, undefined);
+  assert.equal((await request('/threads/1/reply', null, {lastId:1,text:'  '})).status, 400);
+  assert.equal((await request('/disconnect','APPELANT',{})).status, 403);
+  await request('/disconnect','ADMIN',{});
+  assert.ok(client.loggedOut);
+  client.emit('ready');
+  assert.equal(box.state, 'offline');
+});
+
+test('Deux agents, une seule réponse, destinataire imposé et historique isolé', {
+  skip: !process.env.TEST_LOCAL_INBOX
+}, async t => {
+  const { PrismaClient } = await import('@prisma/client');
+  const { readFileSync } = await import('node:fs');
+  const password = readFileSync('.af-local/pg-password','utf8').trim();
+  const db = new PrismaClient({datasources: {db:{url:'postgresql://aflocal:' + password + '@127.0.0.1:55483/postgres'}}});
+  const client = new FakeClient();
+  const box = new WebInbox(db, () => client);
+  const fixture = 'test-' + Date.now();
+  t.after(async () => {
+    await db.webInboxThread.deleteMany({where:{account:fixture}});
+    await db.$disconnect();
+  });
+  const request = await serve(t, box);
+  box.connect();
+  client.emit('ready');
+  box.account = fixture;
+  client.emit('message_create', sample);
+  client.emit('message_create', sample);
+  await box.tasks.get(customer);
+  const list = await (await request('/threads?waiting=true')).json();
+  assert.equal(list.threads.length, 1);
+  const thread = list.threads[0];
+  const path = '/threads/' + thread.id;
+  const send = () => request(path + '/reply', 'APPELANT', {text:'Oui', lastId:thread.last.id, to:'999999@c.us'});
+  assert.deepEqual((await Promise.all([send(),send()])).map(r=>r.status).sort(), [200,409]);
+  await box.tasks.get(customer);
+  assert.deepEqual(client.sent,[{to:customer,body:'Oui'}]);
+  const history = await (await request(path)).json();
+  assert.equal(history.messages.length,2);
+  assert.equal(history.messages[1].agentName, 'Awa Test');
+  assert.equal((await (await request('/threads?waiting=true')).json()).threads.length,0);
+  box.account = 'another-test';
+  assert.equal((await request(path)).status,404);
+  assert.equal((await send()).status,404);
+});
+
+test('Stockage cloud chiffré et dissociation sur une archive fictive', async t => {
+  const { InboxStore, InboxAuth } = await import('../services/web-inbox-store.js');
+  const fs = await import('node:fs/promises');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const directory = await fs.mkdtemp(join(tmpdir(), 'af-inbox-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  let row;
+  const db = {webInboxSession:{
+    findUnique: async () => row,
+    findUniqueOrThrow: async () => row,
+    upsert: async ({create}) => { row = create; },
+    deleteMany: async () => { row = null; }
+  }};
+  const store = new InboxStore(db, directory, 'test-only');
+  const factory = () => new InboxAuth({store,dataPath:directory,backupSyncIntervalMs:60000});
+  const initial = factory();
+  initial.setup({options:{puppeteer:{}}});
+  await initial.beforeBrowserInitialized();
+  const file = join(initial.userDataDir, 'Default', 'IndexedDB','example.txt');
+  await fs.mkdir(join(initial.userDataDir, 'Default', 'IndexedDB'), {recursive:true});
+  await fs.writeFile(file, 'sample-fixture');
+  await initial.storeRemoteSession();
+  assert.ok(await store.sessionExists());
+  assert.ok(Buffer.isBuffer(row.encrypted) && row.encrypted.length > 28);
+  const restored = factory();
+  restored.setup({options:{puppeteer:{}}});
+  await restored.beforeBrowserInitialized();
+  assert.equal(await fs.readFile(file, 'utf8'),'sample-fixture');
+  const wrongKey = new InboxStore(db, directory, 'different-test-key');
+  await assert.rejects(wrongKey.extract({path:join(directory, 'unused.zip')}));
+  await restored.disconnect();
+  assert.equal(await store.sessionExists(),false);
+});

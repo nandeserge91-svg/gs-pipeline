@@ -1,0 +1,89 @@
+import express from 'express';
+import { authenticate, authorize } from '../middlewares/auth.middleware.js';
+import prisma from '../config/prisma.js';
+import { WebInbox } from '../services/web-inbox.service.js';
+
+export const inbox = new WebInbox(prisma);
+const admin = authorize('ADMIN');
+const entryFields = { id: true, outgoing: true, agentName: true, text: true, sentAt: true };
+const positive = n => Number.isSafeInteger(n) && n > 0 && n < 2147483648;
+
+export function webInboxRoutes(box = inbox, auth = authenticate) {
+  const router = express.Router();
+  router.use((req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  }, auth, authorize('ADMIN', 'APPELANT'));
+
+  router.get('/status', (req, res) => res.json(box.status(req.user.role === 'ADMIN')));
+  router.post('/connect', admin, (req, res) => {
+    try {
+      box.connect();
+      res.json(box.status(true));
+    } catch {
+      res.status(503).json({ error: 'Impossible de démarrer WhatsApp Web.' });
+    }
+  });
+  router.post('/disconnect', admin, async (req, res) => {
+    await box.stop(true);
+    res.json(box.status(true));
+  });
+
+  router.use((req, res, next) => {
+    if (!box.account || box.state !== 'ready') return res.status(503).json({ error: 'WhatsApp déconnecté.' });
+    req.account = box.account;
+    next();
+  });
+  router.get('/threads', async (req, res) => {
+    const q = String(req.query.q || '').trim().slice(0, 100);
+    const limit = Math.max(1, Math.min(500, Number.parseInt(req.query.limit, 10) || 50));
+    const where = { account: req.account };
+    if (req.query.waiting === 'true') where.waiting = true;
+    if (q) {
+      const digits = q.replace(/\D/g, '');
+      where.OR = [{ name: { contains: q, mode: 'insensitive' } }];
+      if (digits) where.OR.push({ chat: { contains: digits } });
+    }
+    try {
+      const rows = await box.db.webInboxThread.findMany({
+        where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: limit + 1,
+        select: { id: true, name: true, chat: true, waiting: true,
+          entries: { select: entryFields, orderBy: { id: 'desc' }, take: 1 } }
+      });
+      const threads = rows.slice(0, limit).map(({ chat, entries, ...thread }) => ({
+        ...thread, phone: chat.endsWith('@c.us') ? '+' + chat.split('@')[0] : null,
+        last: { ...entries[0], text: entries[0]?.text.slice(0, 100) }
+      }));
+      res.json({ threads, more: rows.length > limit });
+    } catch { res.status(500).json({ error: 'Conversations indisponibles.' }); }
+  });
+  router.get('/threads/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!positive(id)) return res.sendStatus(400);
+    const limit = Math.max(1, Math.min(500, Number.parseInt(req.query.limit, 10) || 60));
+    try {
+      const thread = await box.db.webInboxThread.findFirst({
+        where: { id, account: req.account },
+        select: { entries: { select: entryFields, orderBy: { id: 'desc' }, take: limit + 1 } }
+      });
+      if (!thread) return res.sendStatus(404);
+      res.json({ messages: thread.entries.slice(0, limit).reverse(), more: thread.entries.length > limit });
+    } catch { res.status(500).json({ error: 'Historique indisponible.' }); }
+  });
+  router.post('/threads/:id/reply', async (req, res) => {
+    const id = Number(req.params.id);
+    const { text, lastId } = req.body || {};
+    if (!positive(id) || !positive(lastId) || typeof text !== 'string' || !text.trim()
+      || text.length > 4000 || text.includes('\0')) return res.status(400).json({ error: 'Message invalide.' });
+    try {
+      const code = await box.reply(req.account, id, lastId, text.trim(), req.user);
+      if (code === 200) return res.json({ ok: true });
+      res.status(code).json({ error: code === 409
+        ? 'La conversation a changé. Relisez les derniers messages avant de répondre.'
+        : 'Conversation indisponible.' });
+    } catch {
+      res.status(502).json({ error: 'Envoi non confirmé. Vérifiez sur le téléphone avant de réessayer.' });
+    }
+  });
+  return router;
+}

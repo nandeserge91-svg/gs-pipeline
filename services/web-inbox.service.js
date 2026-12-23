@@ -1,0 +1,222 @@
+import { existsSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import QRCode from 'qrcode';
+import web from 'whatsapp-web.js';
+import { InboxAuth, InboxStore } from './web-inbox-store.js';
+
+export const privateChat = /^\d{5,22}@(c\.us|lid)$/;
+const media = {
+  image: 'Photo', video: 'Vidéo', audio: 'Audio', ptt: 'Message vocal',
+  document: 'Document', location: 'Localisation', sticker: 'Sticker',
+  vcard: 'Contact', multi_vcard: 'Contacts'
+};
+
+export function parseEvent(msg) {
+  const chat = msg.fromMe ? msg.to : msg.from;
+  if (!privateChat.test(chat) || msg.isStatus || msg.broadcast || !msg.id?.id
+    || msg.isViewOnce || msg.rawData?.isViewOnce || msg.rawData?.isEphemeral) return;
+  const kind = Object.hasOwn(media, msg.type) && media[msg.type];
+  if (!kind && msg.type !== 'chat') return;
+  const caption = typeof msg.body === 'string' ? msg.body.trim() : '';
+  const text = kind ? '[' + kind + ' · voir sur le téléphone]' + (caption ? ' ' + caption : '') : caption;
+  if (!text) return;
+  return {
+    chat,
+    name: !msg.fromMe && typeof msg.rawData?.notifyName === 'string'
+      ? msg.rawData.notifyName.replaceAll('\0', '').trim().slice(0, 100) || undefined : undefined,
+    entry: {
+      remoteId: msg.id.id, outgoing: Boolean(msg.fromMe),
+      text: text.replaceAll('\0', '').slice(0, 16000),
+      sentAt: new Date(msg.timestamp ? msg.timestamp * 1000 : Date.now())
+    }
+  };
+}
+
+// Une seule instance. L'écho WhatsApp et la réponse de sendMessage
+// peuvent arriver dans n'importe quel ordre. Ne pas rouvrir un fil sur un doublon.
+export function saveEvent(db, account, event, agent) {
+  const { chat, name, entry } = event;
+  const attribution = agent ? { agentId: agent.id, agentName: [agent.prenom, agent.nom].join(' ') } : {};
+  return db.$transaction(async tx => {
+    const where = { account_chat: { account, chat } };
+    let thread = await tx.webInboxThread.findUnique({ where });
+    if (!thread && entry.outgoing) return;
+    if (!thread) thread = await tx.webInboxThread.create({ data: { account, chat, name } });
+    const threadId = thread.id;
+    const key = { threadId_remoteId: { threadId, remoteId: entry.remoteId } };
+    const previous = await tx.webInboxEntry.findUnique({ where: key });
+    if (previous) {
+      if (agent) await tx.webInboxEntry.update({ where: key, data: attribution });
+      return;
+    }
+    await tx.webInboxEntry.create({ data: { threadId, ...entry, ...attribution } });
+    await tx.webInboxThread.update({ where, data: { name, waiting: !entry.outgoing } });
+  });
+}
+
+function createClient(store) {
+  const chrome = [process.env.WA_CHROME_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    '/usr/bin/google-chrome', '/usr/bin/chromium'
+  ].find(file => file && existsSync(file));
+  const authStrategy = store
+    ? new InboxAuth({ store, dataPath: store.directory, backupSyncIntervalMs: 600000 })
+    : new web.LocalAuth({ dataPath: join(process.cwd(), '.af-local', 'whatsapp') });
+  const puppeteer = { headless: true, ...(chrome && { executablePath: chrome }) };
+  if (store) {
+    // Le navigateur du conteneur ne reçoit pas les variables privées du serveur.
+    puppeteer.env = { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'C.UTF-8' };
+    puppeteer.args = ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu'];
+  }
+  return new web.Client({
+    authStrategy, puppeteer,
+    webVersionCache: { type: 'none' }, qrMaxRetries: 6, authTimeoutMs: 90000
+  });
+}
+
+export class WebInbox {
+  constructor(db, factory = createClient) {
+    this.db = db;
+    this.factory = factory;
+    this.state = 'offline';
+    this.tasks = new Map();
+  }
+
+  enableCloud() {
+    const directory = join(process.cwd(), '.wwebjs_auth');
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    this.store = new InboxStore(this.db, directory, process.env.WA_BACKUP_KEY || process.env.JWT_SECRET);
+    // Laisser l'ancienne instance se fermer lors d'un remplacement Railway.
+    this.restore = setTimeout(async () => {
+      if (this.state !== 'offline') return;
+      try {
+        if (await this.store.sessionExists() && this.state === 'offline') this.connect();
+      } catch { this.state = 'error'; }
+    }, 30000);
+    this.restore.unref();
+  }
+
+  // Sérialiser les envois des appelants et les événements pour le même client.
+  run(chat, fn) {
+    const task = (this.tasks.get(chat) || Promise.resolve()).then(fn);
+    const tail = task.catch(() => {}).finally(() => {
+      if (this.tasks.get(chat) === tail) this.tasks.delete(chat);
+    });
+    this.tasks.set(chat, tail);
+    return task;
+  }
+
+  status(admin) {
+    return {
+      state: this.state, warning: this.warning || false,
+      ...(admin && this.backupError && { backupError: true }),
+      number: this.account?.endsWith('@c.us') ? '+' + this.account.split('@')[0] : null,
+      ...(admin && this.state === 'qr' && { qr: this.qr })
+    };
+  }
+
+  connect() {
+    if (this.client || this.state === 'closing') return;
+    clearTimeout(this.restore);
+    const client = this.factory(this.store);
+    this.client = client;
+    this.state = 'starting';
+    this.warning = false;
+    this.backupError = false;
+    const current = () => this.client === client;
+    const fail = () => { if (current()) void this.stop(false, 'error'); };
+    const watchdog = setTimeout(fail, 210000);
+    watchdog.unref();
+    this.watchdog = watchdog;
+    client.on('qr', async code => {
+      if (!current()) return;
+      const revision = ++this.qrRevision;
+      this.state = 'starting';
+      try {
+        const image = await QRCode.toDataURL(code, { width: 300, margin: 4 });
+        if (!current() || this.qrRevision !== revision || this.state !== 'starting') return;
+        this.qr = image;
+        this.state = 'qr';
+      } catch { fail(); }
+    });
+    client.on('authenticated', () => {
+      if (!current()) return;
+      this.qr = null;
+      this.state = 'syncing';
+    });
+    client.on('ready', () => {
+      if (!current()) return;
+      clearTimeout(watchdog);
+      this.qr = null;
+      const account = client.info?.wid?._serialized;
+      if (!privateChat.test(account)) return fail();
+      this.account = account;
+      this.state = 'ready';
+    });
+    client.on('message_create', msg => {
+      if (!current() || this.state !== 'ready') return;
+      const event = parseEvent(msg);
+      if (!event || event.chat === this.account) return;
+      const account = this.account;
+      this.run(event.chat, () => saveEvent(this.db, account, event))
+        .catch(() => { if (current()) this.warning = true; });
+    });
+    client.on('inbox_backup_error', () => { if (current()) this.backupError = true; });
+    client.on('auth_failure', fail);
+    client.on('disconnected', () => { if (current()) void this.stop(); });
+    this.qrRevision = 0;
+    // Le lancement de Chrome peut se terminer après une annulation immédiate.
+    let attached = false;
+    const attachBrowser = () => {
+      if (!client.pupBrowser || attached) return;
+      attached = true;
+      clearInterval(watchBrowser);
+      if (!current()) void client.destroy().catch(() => {});
+      else client.pupBrowser.once('disconnected', fail);
+    };
+    const watchBrowser = setInterval(attachBrowser, 300);
+    watchBrowser.unref();
+    client.initialize().catch(fail).finally(() => {
+      clearInterval(watchBrowser);
+      attachBrowser();
+    });
+  }
+
+  async stop(logout = false, next = 'offline') {
+    clearTimeout(this.restore);
+    const client = this.client;
+    if (!client) return;
+    const ready = this.state === 'ready';
+    this.state = 'closing';
+    this.client = this.qr = this.account = null;
+    clearTimeout(this.watchdog);
+    try {
+      if (logout && ready) await client.logout();
+      else await client.destroy();
+    } catch {
+      await client.destroy().catch(() => {});
+      next = 'error';
+    }
+    if (logout && this.store) {
+      try { await this.store.delete(); } catch { next = 'error'; }
+    }
+    this.state = next;
+  }
+
+  async reply(account, threadId, lastId, text, user) {
+    const thread = await this.db.webInboxThread.findFirst({ where: { id: threadId, account } });
+    if (!thread || !privateChat.test(thread.chat)) return 404;
+    const client = this.client;
+    return this.run(thread.chat, async () => {
+      const latest = await this.db.webInboxEntry.findFirst({ where: { threadId }, orderBy: { id: 'desc' } });
+      if (!latest || latest.id !== lastId) return 409;
+      if (!client || this.client !== client || this.account !== account || this.state !== 'ready') return 503;
+      const sent = await client.sendMessage(thread.chat, text, { sendSeen: false });
+      if (!sent?.id?.id) throw new Error('unconfirmed');
+      const event = parseEvent({ fromMe: true, to: thread.chat, id: sent.id, type: 'chat', body: text, timestamp: sent.timestamp });
+      await saveEvent(this.db, account, event, user);
+      return 200;
+    });
+  }
+}
