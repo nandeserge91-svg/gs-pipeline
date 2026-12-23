@@ -27,19 +27,53 @@ function failure(error: unknown) {
 
 export function WhatsAppShortcut() {
   const dialog = useRef<HTMLDialogElement>(null);
+  const launcher = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const dismiss = () => {
+    setOpen(false);
+    launcher.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      const focus = document.activeElement;
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (focus === document.body || focus === launcher.current || dialog.current?.contains(focus)) dismiss();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [open]);
+  useEffect(() => {
+    if (!open) return;
+    const panel = dialog.current;
+    panel?.focus({ preventScroll: true });
+    const viewport = window.visualViewport;
+    if (!panel || !viewport) return;
+    // Le clavier virtuel réduit la zone visible sans toujours modifier 100dvh.
+    const resize = () => {
+      const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      panel.style.setProperty('--wa-visible', viewport.height + 'px');
+      panel.style.setProperty('--wa-keyboard', covered > 100 ? covered + 8 + 'px' : '');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      viewport.removeEventListener('scroll', resize);
+    };
+  }, [open]);
   return <>
-    <button type="button" className="wa-launch" aria-label="Ouvrir les conversations WhatsApp"
-      title="Ouvrir WhatsApp" aria-haspopup="dialog" aria-controls="wa-popup" aria-expanded={open}
-      onClick={() => { dialog.current?.showModal(); setOpen(true); }}>
-      <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <button ref={launcher} type="button" className="wa-launch" aria-label={open ? 'Réduire WhatsApp' : 'Ouvrir les conversations WhatsApp'}
+      title={open ? 'Réduire WhatsApp' : 'Ouvrir WhatsApp'} aria-haspopup="dialog" aria-controls="wa-popup" aria-expanded={open}
+      onClick={() => open ? dismiss() : setOpen(true)}>
+      {open ? <ChevronDown size={30} aria-hidden="true"/> : <svg width="34" height="34" viewBox="0 0 32 32" fill="none" aria-hidden="true">
         <path d="M5 22.6A13 13 0 1 1 9.7 27.2L3 29l2-6.4Z" stroke="currentColor" strokeWidth="2.4" strokeLinejoin="round"/>
         <path fill="currentColor" d="M11.7 8.8c.6 0 .9.2 1.1.8l1.4 3.2c.2.5.1.8-.2 1.2l-1.2 1.4c1.1 2.2 2.7 3.6 5.1 4.6l1.5-1.9c.3-.3.6-.4 1.1-.2l3.2 1.5c.4.2.5.5.5 1 0 2.1-2.1 3.6-4.2 3.5-4.4-.4-11.3-5.9-11.7-11.1-.1-1.8 1.3-4 2.7-4Z"/>
-      </svg>
+      </svg>}
     </button>
-    <dialog ref={dialog} id="wa-popup" aria-label="Messagerie WhatsApp" onClose={() => setOpen(false)}
-      onClick={e => { if (e.target === e.currentTarget) e.currentTarget.close(); }}>
-      <WhatsAppInbox active={open} dismiss={() => dialog.current?.close()} />
+    <dialog ref={dialog} open={open} id="wa-popup" aria-label="Messagerie WhatsApp">
+      <WhatsAppInbox active={open} dismiss={dismiss} />
     </dialog>
   </>;
 }
