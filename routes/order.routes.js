@@ -135,9 +135,11 @@ router.get('/', async (req, res) => {
         // Mode complet APPELANT (autres écrans) :
         // 1. Commandes NOUVELLE et A_APPELER
         // 2. TOUTES les EXPÉDITIONS et EXPRESS
+        // 3. Saisies manuelles de cet appelant, notamment dans « Mes commandes traitées ».
         andConditions.push({
           OR: [
             { status: { in: ['NOUVELLE', 'A_APPELER'] } },
+            { sourcePage: 'CREATION_MANUELLE', callerId: user.id },
             { deliveryType: 'EXPEDITION' },
             { deliveryType: 'EXPRESS' }
           ]
@@ -374,7 +376,9 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
     console.log(`📞 Numéro nettoyé: ${req.body.clientTelephone} → ${cleanedPhone}`);
 
     const hasLines = req.body.articles !== undefined;
-    const initialStatus = hasLines ? 'A_APPELER' : req.body.status || 'A_APPELER';
+    // Les anciens formulaires peuvent encore envoyer A_APPELER ou omettre la source.
+    const manual = hasLines || !req.body.sourcePage || req.body.sourcePage === 'CREATION_MANUELLE';
+    const initialStatus = manual ? 'VALIDEE' : req.body.status || 'A_APPELER';
     let product;
     if (hasLines) {
       product = await manualArticles(prisma, req.body.articles);
@@ -389,6 +393,8 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
       product.quantite = req.body.quantite;
       product.montant = req.body.montant;
     }
+    const validatedByCaller = manual && req.user.role === 'APPELANT';
+    const now = new Date();
     const orderData = {
       clientNom: req.body.clientNom,
       clientTelephone: cleanedPhone,
@@ -398,16 +404,25 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
       ...product,
       produitPage: req.body.produitPage,
       sourceCampagne: req.body.sourceCampagne,
-      sourcePage: hasLines ? 'CREATION_MANUELLE' : req.body.sourcePage,
+      sourcePage: manual ? 'CREATION_MANUELLE' : req.body.sourcePage,
       status: initialStatus,
+      ...(manual && { validatedAt: now }),
+      ...(validatedByCaller && { callerId: req.user.id, calledAt: now }),
       statusHistory: { create: {
         newStatus: initialStatus,
         changedBy: req.user.id,
-        comment: 'Commande créée manuellement'
+        comment: manual ? 'Commande créée manuellement et validée automatiquement' : 'Commande créée'
       } }
     };
 
-    const order = await prisma.order.create({ data: orderData });
+    // La commande, son historique et le compteur de l'appelant doivent rester cohérents.
+    const order = validatedByCaller
+      ? await prisma.$transaction(async tx => {
+          const created = await tx.order.create({ data: orderData });
+          await updateStatistics(req.user.id, req.user.role, created.status, created.montant, tx);
+          return created;
+        })
+      : await prisma.order.create({ data: orderData });
 
     // 📱 Envoi SMS de confirmation (non bloquant)
     const smsEnabled = process.env.SMS_ENABLED === 'true';
@@ -432,7 +447,7 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
       }
     }
 
-    res.status(201).json({ order, message: 'Commande créée avec succès.' });
+    res.status(201).json({ order, message: manual ? 'Commande créée et validée.' : 'Commande créée avec succès.' });
   } catch (error) {
     if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
     console.error('Erreur création commande:', error);
@@ -584,7 +599,7 @@ router.put('/:id/status', async (req, res) => {
     });
 
     // Mettre à jour les statistiques
-    await updateStatistics(user.id, user.role, order.status, status, order.montant);
+    await updateStatistics(user.id, user.role, status, order.montant);
 
     // 📱 Envoi SMS selon le nouveau statut (non bloquant)
     const smsEnabled = process.env.SMS_ENABLED === 'true';
@@ -663,12 +678,12 @@ router.put('/:id/status', async (req, res) => {
 });
 
 // Fonction helper pour mettre à jour les statistiques
-async function updateStatistics(userId, role, oldStatus, newStatus, montant) {
+async function updateStatistics(userId, role, newStatus, montant, db = prisma) {
   const today = startOfTodayAppDay();
 
   if (role === 'APPELANT') {
     // Statistiques des appelants
-    const stat = await prisma.callStatistic.findFirst({
+    const stat = await db.callStatistic.findFirst({
       where: {
         userId,
         date: { gte: today }
@@ -684,12 +699,12 @@ async function updateStatistics(userId, role, oldStatus, newStatus, montant) {
     if (newStatus === 'INJOIGNABLE') updateData.totalInjoignables = { increment: 1 };
 
     if (stat) {
-      await prisma.callStatistic.update({
+      await db.callStatistic.update({
         where: { id: stat.id },
         data: updateData
       });
     } else {
-      await prisma.callStatistic.create({
+      await db.callStatistic.create({
         data: {
           userId,
           date: today,
@@ -702,7 +717,7 @@ async function updateStatistics(userId, role, oldStatus, newStatus, montant) {
     }
   } else if (role === 'LIVREUR') {
     // Statistiques des livreurs
-    const stat = await prisma.deliveryStatistic.findFirst({
+    const stat = await db.deliveryStatistic.findFirst({
       where: {
         userId,
         date: { gte: today }
@@ -718,12 +733,12 @@ async function updateStatistics(userId, role, oldStatus, newStatus, montant) {
     if (newStatus === 'ANNULEE_LIVRAISON') updateData.totalAnnulees = { increment: 1 };
 
     if (stat) {
-      await prisma.deliveryStatistic.update({
+      await db.deliveryStatistic.update({
         where: { id: stat.id },
         data: updateData
       });
     } else {
-      await prisma.deliveryStatistic.create({
+      await db.deliveryStatistic.create({
         data: {
           userId,
           date: today,

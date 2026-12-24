@@ -62,15 +62,17 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       ...(lines.length === 1 && { ...lines[0].article, produitNom: lines[0].product?.nom }),
       articles: lines.map(line => line.article),
       montant: total,
-      status: 'A_APPELER',
+      status: 'VALIDEE',
     }),
-    onSuccess: () => {
-      toast.success('Commande créée avec succès');
-      // Invalider tous les caches de commandes pour rafraîchir toutes les listes
-      queryClient.invalidateQueries({ queryKey: ['appelant-orders'] });
-      queryClient.invalidateQueries({ queryKey: ['admin-orders'] });
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
-      queryClient.invalidateQueries({ queryKey: ['overview-stats'] });
+    onSuccess: ({ order }) => {
+      toast.success(order.status === 'VALIDEE' ? 'Commande créée et validée' : 'Commande créée');
+      for (const key of [
+        'validated-orders', 'validated-orders-count', 'admin-orders', 'orders', 'recent-orders',
+        'overview-stats', 'gestionnaire-overview', 'my-processed-orders', 'appelant-orders',
+        'appelant-my-stats', 'appelant-stats', 'caller-stats',
+      ]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
       onClose();
     },
     onError: (error: any) => {
@@ -274,7 +276,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
                 className="btn btn-primary grow sm:grow-0"
                 disabled={mutation.isPending || !complete}
               >
-                {mutation.isPending ? 'Création...' : 'Créer la commande'}
+                {mutation.isPending ? 'Validation…' : 'Créer et valider'}
               </button>
             </div>
           </div>
