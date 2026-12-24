@@ -9,6 +9,7 @@ import { formatCurrency, formatDateTime } from '@/utils/statusHelpers';
 import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
 import type { Order } from '@/types';
 import { useAuthStore } from '@/store/authStore';
+import ValidatedProducts from '../admin/ValidatedProducts';
 
 export default function ValidatedOrders() {
   const [selectedOrders, setSelectedOrders] = useState<number[]>([]);
@@ -30,9 +31,10 @@ export default function ValidatedOrders() {
   // Vérifier si l'utilisateur peut supprimer (Admin uniquement)
   const canDelete = user?.role === 'ADMIN';
 
-  const { data: ordersData, isLoading } = useQuery({
-    queryKey: ['validated-orders', searchVille],
+  const { data: ordersData, isLoading, isFetching, isError, refetch } = useQuery({
+    queryKey: ['validated-orders', user?.role, searchVille],
     queryFn: () => deliveryApi.getValidatedOrders({ ville: searchVille || undefined }),
+    refetchOnWindowFocus: true,
   });
 
   const { data: livreurs } = useQuery({
@@ -170,13 +172,13 @@ export default function ValidatedOrders() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Commandes validées</h1>
           <p className="text-gray-600 mt-1">En attente d'assignation aux livreurs</p>
         </div>
         {selectedOrders.length > 0 && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setShowAssignModal(true)}
               className="btn btn-primary flex items-center gap-2"
@@ -205,11 +207,16 @@ export default function ValidatedOrders() {
           <input
             type="text"
             placeholder="Filtrer par ville..."
+            aria-label="Filtrer par ville"
             value={searchVille}
             onChange={(e) => setSearchVille(e.target.value)}
             className="input pl-10"
           />
         </div>
+
+        {user?.role === 'ADMIN' && <ValidatedProducts
+          report={ordersData?.preparation} city={searchVille} busy={isFetching}
+          failed={isError || (!isLoading && !ordersData?.preparation)} refresh={() => void refetch()}/>}
 
         {isLoading ? (
           <div className="flex justify-center py-12">

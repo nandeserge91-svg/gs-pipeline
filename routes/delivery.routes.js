@@ -6,6 +6,7 @@ const router = express.Router();
 import prisma from '../config/prisma.js';
 import { startOfAppDay, endOfAppDay, startOfNextAppDay } from '../utils/appDayBounds.js';
 import { notifyClientsOfDeliveryAssignment } from '../services/delivery-assignment-sms.service.js';
+import { validatedOrdersPayload } from '../services/validated-products.service.js';
 
 router.use(authenticate);
 
@@ -275,7 +276,8 @@ router.get('/validated-orders', authorize('ADMIN', 'GESTIONNAIRE'), async (req, 
       orderBy: { validatedAt: 'desc' }
     });
 
-    res.json({ orders });
+    res.set('Cache-Control', 'private, no-store');
+    res.json(validatedOrdersPayload(orders, req.user.role));
   } catch (error) {
     console.error('Erreur récupération commandes validées:', error);
     res.status(500).json({ error: 'Erreur lors de la récupération des commandes validées.' });
