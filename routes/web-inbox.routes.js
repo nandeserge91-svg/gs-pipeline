@@ -1,14 +1,32 @@
 import express from 'express';
+import multer from 'multer';
 import { Prisma } from '@prisma/client';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
-import { WebInbox, publicEntry } from '../services/web-inbox.service.js';
+import { WebInbox, maxPhotoSize, publicEntry, validPhoto } from '../services/web-inbox.service.js';
 import { templateRoutes } from './web-inbox-templates.routes.js';
 
 export const inbox = new WebInbox(prisma);
 const admin = authorize('ADMIN');
 const entryFields = { id: true, outgoing: true, agentName: true, text: true, sentAt: true, photoId: true };
 const positive = n => Number.isSafeInteger(n) && n > 0 && n < 2147483648;
+const uploadPhoto = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 1, fileSize: maxPhotoSize, fields: 2, fieldSize: 16384, parts: 3, fieldNameSize: 32 }
+}).single('photo');
+
+function readPhoto(req, res, next) {
+  if (!positive(Number(req.params.id))) return res.status(400).json({ error: 'Conversation invalide.' });
+  if (!req.is('multipart/form-data')) return res.status(415).json({ error: 'Photo manquante.' });
+  uploadPhoto(req, res, error => {
+    if (error?.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'La photo dépasse 8 Mo.' });
+    if (error || !req.file) return res.status(400).json({ error: 'Choisissez une seule photo.' });
+    if (!validPhoto(req.file.mimetype, req.file.buffer)) {
+      return res.status(415).json({ error: 'Choisissez une image JPEG, PNG ou WebP valide.' });
+    }
+    next();
+  });
+}
 
 export function webInboxRoutes(box = inbox, auth = authenticate) {
   const router = express.Router();
@@ -127,16 +145,20 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       res.sendStatus(204);
     } catch { res.status(500).json({ error: 'Lecture non enregistrée.' }); }
   });
-  router.post('/threads/:id/reply', async (req, res) => {
+  async function reply(req, res) {
     const id = Number(req.params.id);
-    const { text, lastId } = req.body || {};
-    if (!positive(id) || !positive(lastId) || typeof text !== 'string' || !text.trim()
+    const photo = req.file && { type: req.file.mimetype, bytes: req.file.buffer };
+    const { text: raw = '', lastId: ref } = req.body || {};
+    // FormData transforme les sauts de ligne du brouillon en CRLF.
+    const text = photo && typeof raw === 'string' ? raw.replaceAll('\r\n', '\n') : raw;
+    const lastId = photo && typeof ref === 'string' ? Number(ref) : ref;
+    if (!positive(id) || !positive(lastId) || typeof text !== 'string' || (!photo && !text.trim())
       || text.length > 4000 || text.includes('\0')) return res.status(400).json({ error: 'Message invalide.' });
     if (text.includes('{{') || text.includes('}}')) {
       return res.status(400).json({ error: 'Complétez les champs de la réponse avant l’envoi.' });
     }
     try {
-      const code = await box.reply(req.account, id, lastId, text.trim(), req.user);
+      const code = await box.reply(req.account, id, lastId, text.trim(), req.user, photo);
       if (code === 200) return res.json({ ok: true });
       res.status(code).json({ error: code === 409
         ? 'La conversation a changé. Relisez les derniers messages avant de répondre.'
@@ -144,6 +166,8 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
     } catch {
       res.status(502).json({ error: 'Envoi non confirmé. Vérifiez sur le téléphone avant de réessayer.' });
     }
-  });
+  }
+  router.post('/threads/:id/reply', reply);
+  router.post('/threads/:id/reply/photo', readPhoto, reply);
   return router;
 }

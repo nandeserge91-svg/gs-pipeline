@@ -12,7 +12,7 @@ const media = {
 };
 
 const oldPhoto = /^\[Photo · voir sur le téléphone\](?: |$)/;
-const maxPhotoSize = 8 * 1024 * 1024;
+export const maxPhotoSize = 8 * 1024 * 1024;
 
 // Les anciennes entrées ne contiennent que le libellé et l'identifiant court.
 // Les références WhatsApp restent internes, même dans la liste des conversations.
@@ -22,7 +22,8 @@ export function publicEntry({ photoId, ...entry }) {
   return entry;
 }
 
-function validPhoto(type, bytes) {
+export function validPhoto(type, bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 12 || bytes.length > maxPhotoSize) return false;
   if (type === 'image/jpeg') return bytes.subarray(0, 3).toString('hex') === 'ffd8ff';
   if (type === 'image/png') return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a';
   return type === 'image/webp' && bytes.toString('latin1', 0, 4) === 'RIFF'
@@ -282,7 +283,7 @@ export class WebInbox {
     });
   }
 
-  async reply(account, threadId, lastId, text, user) {
+  async reply(account, threadId, lastId, text, user, photo) {
     const thread = await this.db.webInboxThread.findFirst({ where: { id: threadId, account } });
     if (!thread || !privateChat.test(thread.chat)) return 404;
     const client = this.client;
@@ -290,9 +291,18 @@ export class WebInbox {
       const latest = await this.db.webInboxEntry.findFirst({ where: { threadId }, orderBy: { id: 'desc' } });
       if (!latest || latest.id !== lastId) return 409;
       if (!client || this.client !== client || this.account !== account || this.state !== 'ready') return 503;
-      const sent = await client.sendMessage(thread.chat, text, { sendSeen: false });
+      const content = photo
+        ? new web.MessageMedia(photo.type, photo.bytes.toString('base64'),
+          'photo.' + (photo.type === 'image/jpeg' ? 'jpg' : photo.type.split('/')[1]), photo.bytes.length)
+        : text;
+      const sent = await client.sendMessage(thread.chat, content, {
+        sendSeen: false, ...(photo && { caption: text, waitUntilMsgSent: true })
+      });
       if (!sent?.id?.id) throw new Error('unconfirmed');
-      const event = parseEvent({ fromMe: true, to: thread.chat, id: sent.id, type: 'chat', body: text, timestamp: sent.timestamp });
+      const event = parseEvent({
+        fromMe: true, to: thread.chat, id: sent.id, type: photo ? 'image' : 'chat',
+        hasMedia: Boolean(photo), body: text, timestamp: sent.timestamp
+      });
       await saveEvent(this.db, account, event, user);
       return 200;
     });

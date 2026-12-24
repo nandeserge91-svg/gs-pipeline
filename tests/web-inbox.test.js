@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import express from 'express';
+import web from 'whatsapp-web.js';
 import { InboxClient, WebInbox, parseEvent } from '../services/web-inbox.service.js';
 import { webInboxRoutes } from '../routes/web-inbox.routes.js';
 
@@ -35,9 +36,11 @@ class FakeClient extends EventEmitter {
   async initialize() {}
   async destroy() { this.closed = true; }
   async logout() { this.loggedOut = true; }
-  async sendMessage(to, body) {
+  async sendMessage(to, body, options) {
     this.sent.push({to, body});
-    const msg = { to, body, fromMe: true, type: 'chat', id: { id: 'agent-' + this.sent.length } };
+    const photo = body instanceof web.MessageMedia;
+    const msg = { to, body: photo ? options.caption : body, fromMe: true, type: photo ? 'image' : 'chat',
+      hasMedia: photo, id: { id: 'agent-' + this.sent.length } };
     this.emit('message_create', msg);
     return msg;
   }
@@ -67,8 +70,9 @@ async function serve(t, box) {
   await once(server, 'listening');
   t.after(async () => { server.close(); await box.stop(); });
   return (path, role, data, method) => fetch('http://127.0.0.1:' + server.address().port + path, {
-    method: method || (data ? 'POST' : 'GET'), headers: { Role: role || user.role, 'Content-Type': 'application/json' },
-    body: JSON.stringify(data)
+    method: method || (data ? 'POST' : 'GET'),
+    headers: { Role: role || user.role, ...(!(data instanceof FormData) && { 'Content-Type': 'application/json' }) },
+    body: data instanceof FormData ? data : JSON.stringify(data)
   });
 }
 
@@ -98,6 +102,48 @@ test('QR réservé à l’admin, non mis en cache, retiré après la connexion',
 });
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+
+function photoForm(lastId, text, bytes = png, type = 'image/png') {
+  const data = new FormData();
+  data.append('lastId', String(lastId));
+  if (text !== undefined) data.append('text', text);
+  data.append('photo', new Blob([bytes], {type}), 'photo-client.png');
+  return data;
+}
+
+test('Envoi de photo réservé aux conseillers, fichier unique et légende facultative', async t => {
+  const client = new FakeClient();
+  const box = new WebInbox(null, () => client);
+  const request = await serve(t,box);
+  const url = '/threads/4/reply/photo';
+  const calls = [];
+  box.reply = async (...args) => { calls.push(args); return 200; };
+  assert.equal((await request(url,null,photoForm(7))).status,503);
+  box.connect();
+  client.emit('ready');
+  assert.equal((await request(url,'LIVREUR',photoForm(7))).status,403);
+  assert.equal((await request(url,null,{lastId:7,text:'Test'})).status,415);
+  const missing = photoForm(7,'texte seul');
+  missing.delete('photo');
+  assert.equal((await request(url,null,missing)).status,400);
+  const duplicate = photoForm(7);
+  duplicate.append('photo',new Blob([png],{type:'image/png'}),'autre.png');
+  assert.equal((await request(url,null,duplicate)).status,400);
+  assert.equal((await request(url,null,photoForm(7,'',png,'image/jpeg'))).status,415);
+  assert.equal((await request(url,null,photoForm(7,'',Buffer.from('contenu invalide')))).status,415);
+  assert.equal((await request(url,null,photoForm(7,'',Buffer.alloc(8 * 1024 * 1024 + 1)))).status,413);
+  assert.equal((await request(url,null,photoForm(7,'{{prix}}'))).status,400);
+  assert.equal((await request(url,null,photoForm(7,'a'.repeat(4001)))).status,400);
+  assert.equal((await request(url,null,photoForm(0))).status,400);
+  assert.equal(calls.length,0);
+  assert.equal((await request(url,null,photoForm(7))).status,200);
+  assert.equal((await request(url,'ADMIN',photoForm(8,' Tarif 😊\nLivraison '))).status,200);
+  assert.deepEqual(calls[0].slice(0,4),[account,4,7,'']);
+  assert.equal(calls[0][4].role,'APPELANT');
+  assert.deepEqual(calls[0][5],{type:'image/png',bytes:png});
+  assert.equal(calls[1][3],'Tarif 😊\nLivraison');
+  assert.equal(calls[1][4].role,'ADMIN');
+});
 
 test('Photos privées entrantes et sortantes, contrôle du fichier et de la session', async t => {
   const client = new FakeClient();
@@ -224,6 +270,27 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   assert.equal((await request(photoUrl)).status,200);
   box.account = 'another-test';
   assert.equal((await request(photoUrl)).status,404);
+  const sendPhoto = () => request(path + '/reply/photo',null,photoForm(last.id,'Votre colis'));
+  assert.equal((await sendPhoto()).status,404);
+  box.account = fixture;
+  assert.deepEqual((await Promise.all([sendPhoto(),sendPhoto()])).map(r=>r.status).sort(),[200,409]);
+  await box.tasks.get(customer);
+  assert.equal(client.sent.length,2);
+  assert.equal(client.sent[1].to,customer);
+  const media = client.sent[1].body;
+  assert.ok(media instanceof web.MessageMedia);
+  assert.equal(media.mimetype,'image/png');
+  assert.equal(media.filename,'photo.png');
+  assert.deepEqual(Buffer.from(media.data,'base64'),png);
+  const updated = (await (await request(path)).json()).messages;
+  assert.equal(updated.filter(m=>m.outgoing && m.photo).length,1);
+  assert.equal(updated.at(-1).agentName,'Awa Test');
+  assert.equal(updated.at(-1).text,'Votre colis');
+  assert.equal((await unread()).total,0);
+  assert.equal((await request(path + '/reply/photo',null,photoForm(updated.at(-1).id))).status,200);
+  const plain = (await (await request(path)).json()).messages.at(-1);
+  assert.equal(plain.photo,true);
+  assert.equal(plain.text,'');
 });
 
 test('Stockage cloud chiffré et dissociation sur une archive fictive', async t => {

@@ -88,6 +88,20 @@
 .wa-chat form {padding:14px 18px;border-top:1px solid var(--line)}
 .wa-chat textarea {resize:none;flex:1;min-width:0;border:1px solid var(--line);border-radius:15px;padding:10px 14px}
 .wa-chat form button {display:grid;place-items:center;padding:0;width:46px;height:46px;border-radius:50%}
+.wa-attach {display:flex;align-items:center;gap:6px;background:#e4f0fb;color:#155a87;
+  border-radius:10px;min-height:32px;padding:5px 10px;font-size:12px;font-weight:800}
+.wa-attach:hover {background:#d2e8fa}
+.wa-attachment,.wa-photo-error {display:flex;align-items:center;gap:10px;justify-content:space-between}
+.wa-attachment {padding:7px 12px;border-top:1px solid var(--line);background:#f7faf9}
+.wa-attachment img {width:86px;height:68px;object-fit:contain;border-radius:8px;background:#e4efec}
+.wa-attachment div {min-width:0;flex:1}
+.wa-attachment strong {display:block;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.wa-attachment small {color:var(--muted);font-size:12px}
+#wa-popup .wa-attachment img {width:66px;height:52px}
+@media(max-height:500px) {
+  #wa-popup .wa-attachment {padding-block:3px}
+  #wa-popup .wa-attachment img {width:52px;height:38px}
+}
 .wa-error {background:#fff3dc;color:#7d4210;padding:12px;font-size:13px}
 .wa-error button {display:inline-flex;font-weight:bold;padding:4px}
 @media(max-width:1023px) {
