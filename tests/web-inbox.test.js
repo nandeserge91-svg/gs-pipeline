@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import express from 'express';
 import web from 'whatsapp-web.js';
-import { InboxClient, WebInbox, parseEvent } from '../services/web-inbox.service.js';
+import { InboxClient, WebInbox, parseEvent, publicEntry } from '../services/web-inbox.service.js';
 import { webInboxRoutes } from '../routes/web-inbox.routes.js';
 
 const customer = '2250100000000@c.us';
@@ -117,7 +117,7 @@ test('Envoi de photo réservé aux conseillers, fichier unique et légende facul
   const request = await serve(t,box);
   const url = '/threads/4/reply/photo';
   const calls = [];
-  box.reply = async (...args) => { calls.push(args); return 200; };
+  box.reply = async (...args) => { calls.push(args); return {code: 200, entryId: 9}; };
   assert.equal((await request(url,null,photoForm(7))).status,503);
   box.connect();
   client.emit('ready');
@@ -197,6 +197,69 @@ test('Photos privées entrantes et sortantes, contrôle du fichier et de la sess
   msg.downloadMediaStream = async () => { await box.stop(); return { mimetype, stream:[png] }; };
   assert.equal((await request(url)).status,404);
   assert.deepEqual(client.sent,[]);
+});
+
+test('Lecture privée des notes vocales, sans référence publique ni audio dans le texte', async t => {
+  const client = new FakeClient();
+  // Entête de test uniquement. Aucune voix ni conversation réelle.
+  const bytes = Buffer.from('OggS' + 'x'.repeat(16));
+  let mime = 'audio/ogg; codecs=opus';
+  let downloads = 0;
+  const original = {
+    ...sample, type: 'ptt', hasMedia: true, body: 'contenu non textuel',
+    async downloadMediaStream() {
+      downloads++;
+      return { mimetype: mime, stream: [bytes.subarray(0, 3), bytes.subarray(3)] };
+    }
+  };
+  let msg = original;
+  const entry = parseEvent(msg).entry;
+  const safe = publicEntry(entry);
+  assert.equal(safe.voice, true);
+  assert.equal(safe.text, '');
+  assert.equal(safe.remoteId, undefined);
+  assert.equal(publicEntry({text: '[Audio · voir sur le téléphone]'}).voice, true);
+  client.getMessageById = async key => key === 'false_' + customer + '_client-1' ? msg : null;
+  const db = { webInboxEntry: {findFirst: async ({where}) =>
+    where.id === 8 && where.threadId === 4 && where.thread.account === account
+      ? { ...entry, thread: { chat: customer } } : null } };
+  const box = new WebInbox(db, () => client);
+  const request = await serve(t, box);
+  const url = '/threads/4/messages/8/voice';
+  assert.equal((await request(url)).status, 503);
+  box.connect();
+  client.emit('ready');
+  assert.equal((await request(url,'GESTIONNAIRE')).status, 403);
+  assert.equal((await request('/threads/5/messages/8/voice')).status, 404);
+  assert.equal((await request('/threads/4/messages/8/photo')).status, 404);
+  box.account = 'another';
+  assert.equal((await request(url)).status, 404);
+  box.account = account;
+  for (const change of [{type:'image'}, {hasMedia:false}, {from:'999999@lid'}, {isViewOnce:true},
+    {rawData:{isEphemeral:true}}, {rawData:{size:17*1024*1024}}, {id:{id:'other'}}]) {
+    msg = { ...original, ...change };
+    assert.equal((await request(url)).status, 404);
+  }
+  assert.equal(downloads, 0);
+  msg = original;
+  const res = await request(url);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('cache-control'), /no-store/);
+  assert.equal(res.headers.get('content-type'), 'audio/ogg');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), bytes);
+  msg = { ...original, type: 'audio' };
+  assert.equal((await request(url, 'ADMIN')).status, 200);
+  mime = 'text/html';
+  assert.equal((await request(url)).status, 404);
+  mime = 'audio/mp4';
+  assert.equal((await request(url)).status, 404);
+  msg = { ...original, async downloadMediaStream() {
+    await box.stop();
+    return {mimetype:'audio/ogg', stream:[bytes]};
+  } };
+  assert.equal((await request(url)).status, 404);
+  assert.equal(client.sent.length, 0);
 });
 
 test('Deux agents, une seule réponse, destinataire imposé et historique isolé', {
@@ -291,6 +354,23 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   const plain = (await (await request(path)).json()).messages.at(-1);
   assert.equal(plain.photo,true);
   assert.equal(plain.text,'');
+  let lastId = plain.id;
+  const before = client.sent.length;
+  for (let i = 0; i < 5; i++) {
+    const response = await request(path + '/reply/photo', null, photoForm(lastId, i ? '' : 'Collection'));
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.ok(result.entryId > lastId);
+    lastId = result.entryId;
+  }
+  assert.equal(client.sent.length, before + 5);
+  const queue = (await (await request(path)).json()).messages.slice(-5);
+  assert.deepEqual(queue.map(m => m.text), ['Collection', '', '', '', '']);
+  assert.equal(queue.at(-1).id, lastId);
+  client.emit('message_create', {...sample, id: {id:'incoming-after-photos'}});
+  await box.tasks.get(customer);
+  assert.equal((await request(path + '/reply/photo', null, photoForm(lastId))).status, 409);
+  assert.equal(client.sent.length, before + 5);
 });
 
 test('Stockage cloud chiffré et dissociation sur une archive fictive', async t => {

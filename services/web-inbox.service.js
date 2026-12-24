@@ -12,14 +12,31 @@ const media = {
 };
 
 const oldPhoto = /^\[Photo · voir sur le téléphone\](?: |$)/;
+// Les notes déjà reçues ont le même libellé que les nouvelles. Le type réel
+// est toujours contrôlé sur WhatsApp avant de charger le fichier.
+const voiceLabel = /^\[(?:Message vocal|Audio) · voir sur le téléphone\](?: |$)/;
 export const maxPhotoSize = 8 * 1024 * 1024;
+const maxVoiceSize = 16 * 1024 * 1024;
 
 // Les anciennes entrées ne contiennent que le libellé et l'identifiant court.
 // Les références WhatsApp restent internes, même dans la liste des conversations.
-export function publicEntry({ photoId, ...entry }) {
+export function publicEntry({ photoId, remoteId, ...entry }) {
   if (photoId) return { ...entry, photo: true };
   if (oldPhoto.test(entry.text)) return { ...entry, photo: true, text: entry.text.replace(oldPhoto, '') };
+  if (voiceLabel.test(entry.text)) return { ...entry, voice: true, text: entry.text.replace(voiceLabel, '') };
   return entry;
+}
+
+function voiceType(mimetype, bytes) {
+  if (bytes.length < 12) return;
+  const type = mimetype?.split(';')[0].trim().toLowerCase();
+  const header = bytes.toString('latin1', 0, 4);
+  if (type === 'audio/ogg' && header === 'OggS') return type;
+  if (type === 'audio/webm' && bytes.readUInt32BE() === 0x1a45dfa3) return type;
+  if (['audio/mp4', 'audio/m4a', 'audio/x-m4a'].includes(type) && bytes.toString('latin1', 4, 8) === 'ftyp') return 'audio/mp4';
+  if (type === 'audio/mpeg' && (header.startsWith('ID3') || (bytes.readUInt16BE() & 0xffe0) === 0xffe0)) return type;
+  if (type === 'audio/aac' && (bytes.readUInt16BE() & 0xfff6) === 0xfff0) return type;
+  if (type === 'audio/wav' && header === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WAVE') return type;
 }
 
 export function validPhoto(type, bytes) {
@@ -37,7 +54,8 @@ export function parseEvent(msg) {
   const kind = Object.hasOwn(media, msg.type) && media[msg.type];
   if (!kind && msg.type !== 'chat') return;
   const photo = msg.type === 'image';
-  const body = photo ? msg.rawData?.caption ?? (msg.hasMedia ? msg.body : '') : msg.body;
+  const voice = msg.type === 'ptt' || msg.type === 'audio';
+  const body = voice ? msg.rawData?.caption : photo ? msg.rawData?.caption ?? (msg.hasMedia ? msg.body : '') : msg.body;
   const caption = typeof body === 'string' ? body.trim() : '';
   const text = kind && !photo ? '[' + kind + ' · voir sur le téléphone]' + (caption ? ' ' + caption : '') : caption;
   if (!text && !photo) return;
@@ -69,10 +87,11 @@ export function saveEvent(db, account, event, agent) {
     const previous = await tx.webInboxEntry.findUnique({ where: key });
     if (previous) {
       if (agent) await tx.webInboxEntry.update({ where: key, data: attribution });
-      return;
+      return previous.id;
     }
-    await tx.webInboxEntry.create({ data: { threadId, ...entry, ...attribution } });
+    const saved = await tx.webInboxEntry.create({ data: { threadId, ...entry, ...attribution }, select: { id: true } });
     await tx.webInboxThread.update({ where, data: { name, waiting: !entry.outgoing } });
+    return saved.id;
   });
 }
 
@@ -251,7 +270,9 @@ export class WebInbox {
     this.state = next;
   }
 
-  async photo(account, threadId, id, cancelled) {
+  async attachment(account, threadId, id, kind, cancelled) {
+    const voice = kind === 'voice';
+    const maxSize = voice ? maxVoiceSize : maxPhotoSize;
     const client = this.client;
     const current = () => client && this.client === client && this.account === account
       && this.state === 'ready' && !cancelled();
@@ -259,38 +280,41 @@ export class WebInbox {
       where: { id, threadId, thread: { account } },
       select: { remoteId: true, photoId: true, text: true, outgoing: true, thread: { select: { chat: true } } }
     });
-    if (!entry || !privateChat.test(entry.thread.chat) || (!entry.photoId && !oldPhoto.test(entry.text))) return;
+    if (!entry || !privateChat.test(entry.thread.chat)) return;
+    if (voice ? entry.photoId || !voiceLabel.test(entry.text) : !entry.photoId && !oldPhoto.test(entry.text)) return;
     const key = entry.photoId || [entry.outgoing, entry.thread.chat, entry.remoteId].join('_');
     // Limiter les transferts simultanés depuis Chrome sans bloquer les réponses.
-    return this.run('photo-' + id % 3, async () => {
+    return this.run('media-' + id % 3, async () => {
       if (!current()) return;
       const msg = await client.getMessageById(key);
-      if (!current() || msg?.type !== 'image' || !msg.hasMedia || msg.id?.id !== entry.remoteId
+      const matches = voice ? ['ptt', 'audio'].includes(msg?.type) : msg?.type === 'image';
+      if (!current() || !matches || !msg.hasMedia || msg.id?.id !== entry.remoteId
         || Boolean(msg.fromMe) !== entry.outgoing || parseEvent(msg)?.chat !== entry.thread.chat
-        || msg.rawData?.size > maxPhotoSize) return;
+        || msg.rawData?.size > maxSize) return;
       const media = await msg.downloadMediaStream({ chunkSize: 512 * 1024 });
       if (!media) return;
       let size = 0;
       const chunks = [];
       for await (const chunk of media.stream) {
         size += chunk.length;
-        if (!current() || size > maxPhotoSize) return;
+        if (!current() || size > maxSize) return;
         chunks.push(chunk);
       }
       const bytes = Buffer.concat(chunks, size);
-      const type = media.mimetype || msg.rawData?.mimetype;
-      if (current() && validPhoto(type, bytes)) return { type, bytes };
+      const mime = media.mimetype || msg.rawData?.mimetype;
+      const type = voice ? voiceType(mime, bytes) : validPhoto(mime, bytes) && mime;
+      if (current() && type) return { type, bytes };
     });
   }
 
   async reply(account, threadId, lastId, text, user, photo) {
     const thread = await this.db.webInboxThread.findFirst({ where: { id: threadId, account } });
-    if (!thread || !privateChat.test(thread.chat)) return 404;
+    if (!thread || !privateChat.test(thread.chat)) return { code: 404 };
     const client = this.client;
     return this.run(thread.chat, async () => {
       const latest = await this.db.webInboxEntry.findFirst({ where: { threadId }, orderBy: { id: 'desc' } });
-      if (!latest || latest.id !== lastId) return 409;
-      if (!client || this.client !== client || this.account !== account || this.state !== 'ready') return 503;
+      if (!latest || latest.id !== lastId) return { code: 409 };
+      if (!client || this.client !== client || this.account !== account || this.state !== 'ready') return { code: 503 };
       const content = photo
         ? new web.MessageMedia(photo.type, photo.bytes.toString('base64'),
           'photo.' + (photo.type === 'image/jpeg' ? 'jpg' : photo.type.split('/')[1]), photo.bytes.length)
@@ -303,8 +327,9 @@ export class WebInbox {
         fromMe: true, to: thread.chat, id: sent.id, type: photo ? 'image' : 'chat',
         hasMedia: Boolean(photo), body: text, timestamp: sent.timestamp
       });
-      await saveEvent(this.db, account, event, user);
-      return 200;
+      const entryId = await saveEvent(this.db, account, event, user);
+      if (!entryId) throw new Error('unconfirmed');
+      return { code: 200, entryId };
     });
   }
 }

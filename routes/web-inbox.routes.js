@@ -118,14 +118,14 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       res.json({ messages: thread.entries.slice(0, limit).reverse().map(publicEntry), more: thread.entries.length > limit });
     } catch { res.status(500).json({ error: 'Historique indisponible.' }); }
   });
-  router.get('/threads/:id/messages/:entryId/photo', async (req, res) => {
+  router.get('/threads/:id/messages/:entryId/:kind(photo|voice)', async (req, res) => {
     const threadId = Number(req.params.id);
     const id = Number(req.params.entryId);
     if (!positive(threadId) || !positive(id)) return res.sendStatus(400);
     try {
-      const photo = await box.photo(req.account, threadId, id, () => res.destroyed);
-      if (!photo || box.account !== req.account || box.state !== 'ready') return res.sendStatus(404);
-      res.set('X-Content-Type-Options', 'nosniff').type(photo.type).send(photo.bytes);
+      const file = await box.attachment(req.account, threadId, id, req.params.kind, () => res.destroyed);
+      if (!file || box.account !== req.account || box.state !== 'ready') return res.sendStatus(404);
+      res.set('X-Content-Type-Options', 'nosniff').type(file.type).send(file.bytes);
     } catch { res.sendStatus(502); }
   });
   router.post('/threads/:id/seen', async (req, res) => {
@@ -158,8 +158,8 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       return res.status(400).json({ error: 'Complétez les champs de la réponse avant l’envoi.' });
     }
     try {
-      const code = await box.reply(req.account, id, lastId, text.trim(), req.user, photo);
-      if (code === 200) return res.json({ ok: true });
+      const { code, entryId } = await box.reply(req.account, id, lastId, text.trim(), req.user, photo);
+      if (code === 200) return res.json({ ok: true, entryId });
       res.status(code).json({ error: code === 409
         ? 'La conversation a changé. Relisez les derniers messages avant de répondre.'
         : 'Conversation indisponible.' });

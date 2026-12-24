@@ -91,16 +91,23 @@
 .wa-attach {display:flex;align-items:center;gap:6px;background:#e4f0fb;color:#155a87;
   border-radius:10px;min-height:32px;padding:5px 10px;font-size:12px;font-weight:800}
 .wa-attach:hover {background:#d2e8fa}
-.wa-attachment,.wa-photo-error {display:flex;align-items:center;gap:10px;justify-content:space-between}
-.wa-attachment {padding:7px 12px;border-top:1px solid var(--line);background:#f7faf9}
-.wa-attachment img {width:86px;height:68px;object-fit:contain;border-radius:8px;background:#e4efec}
-.wa-attachment div {min-width:0;flex:1}
-.wa-attachment strong {display:block;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.wa-attachment small {color:var(--muted);font-size:12px}
-#wa-popup .wa-attachment img {width:66px;height:52px}
+.wa-voice {width:285px;max-width:100%;padding-block:3px}
+.wa-voice audio {display:block;width:100%;min-width:0;height:42px}
+.wa-voice button {display:flex;align-items:center;gap:9px;padding:3px 2px;font-size:13px;color:#0a6357;font-weight:700}
+.wa-voice button span {display:grid;place-items:center;background:#08786b;color:white;width:34px;height:34px;border-radius:50%;flex:none}
+.wa-voice small {display:block;max-width:235px;font-size:12px}
+.wa-photo-error {display:flex;align-items:center;gap:10px;justify-content:space-between}
+.wa-attachment {padding:7px 12px;border-top:1px solid var(--line);background:#f7faf9;min-width:0}
+.wa-previews {display:flex;gap:6px}
+.wa-preview {position:relative;width:min(18%,80px);min-width:0}
+.wa-preview img {width:100%;height:64px;object-fit:cover;border-radius:9px;background:#e4efec}
+.wa-preview button {position:absolute;right:0;top:0;width:24px;height:24px;display:grid;place-items:center;
+  border-radius:50%;background:#092923dc;color:white;border:1px solid white}
+.wa-attachment small {display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:4px}
+#wa-popup .wa-preview img {height:48px}
 @media(max-height:500px) {
   #wa-popup .wa-attachment {padding-block:3px}
-  #wa-popup .wa-attachment img {width:52px;height:38px}
+  #wa-popup .wa-preview img {height:34px}
 }
 .wa-error {background:#fff3dc;color:#7d4210;padding:12px;font-size:13px}
 .wa-error button {display:inline-flex;font-weight:bold;padding:4px}

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, AlertCircle, ImagePlus, Loader2, MessageCircle, MessagesSquare,
   MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
 import { QuickPicker, TemplateManager } from './WhatsAppReplies';
+import { WhatsAppVoice } from './WhatsAppVoice';
 import { WhatsAppPhoto } from './WhatsAppPhoto';
 import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
@@ -12,9 +13,11 @@ import './WhatsAppInbox.css';
 
 type Status = { state: 'offline'|'starting'|'qr'|'syncing'|'ready'|'closing'|'error',
   qr?: string, number?: string, warning?: boolean, backupError?: boolean };
-type Message = { id: number, text: string, photo?: boolean, outgoing: boolean, agentName: string | null, sentAt: string };
+type Message = { id: number, text: string, photo?: boolean, voice?: boolean, outgoing: boolean, agentName: string | null, sentAt: string };
 type Thread = { id: number, name: string | null, phone: string | null, waiting: boolean, last: Message };
 const path = '/whatsapp/web';
+const maxPhotos = 5;
+type Attachment = { file: File; src: string; ready: boolean };
 const photoFormats = ['image/jpeg', 'image/png', 'image/webp'];
 const templateField = /\{\{[^{}\n]*\}\}|\{\{|\}\}/;
 const states = {
@@ -198,7 +201,7 @@ function Mailbox({active, unread = {}}: {active: boolean, unread?: Unread['byThr
         {threads.map(t => <button key={t.id} className="wa-row" aria-current={selected?.id === t.id} onClick={() => select(t)}>
           <Avatar thread={t}/>
           <span><strong dir="auto">{label(t)}</strong><small>{t.last.outgoing && (t.last.agentName || 'Téléphone') + ' · '}
-            {t.last.photo && (t.last.text ? '📷 Photo · ' : '📷 Photo')}{t.last.text}</small></span>
+            {t.last.voice && '🎙️ Note vocale '}{t.last.photo && (t.last.text ? '📷 Photo · ' : '📷 Photo')}{t.last.text}</small></span>
           <span><time>{date(t.last.sentAt) === date(new Date().toISOString()) ? time(t.last.sentAt) : date(t.last.sentAt).slice(0,-5)}</time>
             {unread[t.id] > 0
               ? <span className="wa-count" title={unreadLabel(unread[t.id])} aria-label={unreadLabel(unread[t.id])}>{unread[t.id]}</span>
@@ -221,10 +224,23 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const [draft, setDraft] = useState('');
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [photo, setPhoto] = useState<{file: File, src: string}>();
-  const [photoReady, setPhotoReady] = useState(false);
+  const [photos, setPhotos] = useState<Attachment[]>([]);
   const [photoError, setPhotoError] = useState('');
-  useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.src); }, [photo]);
+  const [progress, setProgress] = useState('');
+  const [confirmed, setConfirmed] = useState(0);
+  const previews = useRef(new Set<string>());
+  const attached = photos.length > 0;
+  useEffect(() => {
+    for (const src of previews.current) {
+      if (photos.some(photo => photo.src === src)) continue;
+      URL.revokeObjectURL(src);
+      previews.current.delete(src);
+    }
+  }, [photos]);
+  useEffect(() => {
+    const urls = previews.current;
+    return () => { urls.forEach(src => URL.revokeObjectURL(src)); urls.clear(); };
+  }, []);
   const [picker, setPicker] = useState<number>();
   const [enlarged, setEnlarged] = useState<number>();
   const [basedOn, setBasedOn] = useState<number>();
@@ -244,7 +260,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     if (enlarged && !messages.some(m => m.id === enlarged)) setEnlarged(undefined);
   }, [enlarged, messages]);
   const bottom = () => { if (panel.current) panel.current.scrollTop = panel.current.scrollHeight; };
-  useEffect(() => { if (active && !enlarged && nearEnd.current) bottom(); }, [last, active, enlarged, photo]);
+  useEffect(() => { if (active && !enlarged && nearEnd.current) bottom(); }, [last, active, enlarged, photos.length]);
   const reported = useRef(new Set<number>());
   useEffect(() => {
     const log = panel.current;
@@ -254,7 +270,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     let disposed = false;
     const report = async () => {
       if (disposed || document.hidden || !document.hasFocus()) return;
-      const ids = [...visible].filter(el => !el.querySelector('.wa-photo:not(.loaded)'))
+      const ids = [...visible].filter(el => !el.querySelector('.wa-photo:not(.loaded), .wa-voice:not(.listened)'))
         .map(el => Number(el.dataset.incoming)).filter(id => !reported.current.has(id));
       if (!ids.length) return;
       ids.forEach(id => reported.current.add(id));
@@ -280,12 +296,14 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     });
     for (const el of log.querySelectorAll<HTMLElement>('[data-incoming]')) observer.observe(el);
     log.addEventListener('load', schedule, true);
+    log.addEventListener('playing', schedule, true);
     document.addEventListener('visibilitychange', schedule);
     window.addEventListener('focus', schedule);
     return () => {
       disposed = true;
       observer.disconnect();
       log.removeEventListener('load', schedule, true);
+      log.removeEventListener('playing', schedule, true);
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', schedule);
       window.removeEventListener('focus', schedule);
@@ -294,21 +312,35 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const send = useMutation({
     retry: false, gcTime: 0,
     mutationFn: async () => {
-      if (!photo) {
+      if (!attached) {
         await api.post(url + '/reply', { text: draft, lastId: basedOn }, { timeout: 30000 });
         return;
       }
-      const data = new FormData();
-      data.append('lastId', String(basedOn));
-      data.append('text', draft);
-      data.append('photo', photo.file, 'photo');
-      await api.postForm(url + '/reply/photo', data, { timeout: 60000 });
+      // Un fichier par requête. Chaque confirmation sert de référence au suivant.
+      // Une réponse concurrente interrompt la série sans renvoi automatique.
+      let previous = basedOn;
+      setConfirmed(0);
+      for (const [i, photo] of photos.entries()) {
+        setProgress('Envoi · ' + (i + 1) + '/' + photos.length);
+        const data = new FormData();
+        data.append('lastId', String(previous));
+        data.append('text', i === 0 ? draft : '');
+        data.append('photo', photo.file, 'photo');
+        const response = await api.postForm<{entryId: number}>(url + '/reply/photo', data, { timeout: 60000 });
+        setConfirmed(i + 1);
+        setPhotos(current => current.filter(item => item.src !== photo.src));
+        setDraft('');
+        previous = response.data.entryId;
+        if (!previous && i + 1 < photos.length) throw new Error('Confirmation manquante');
+        setBasedOn(previous);
+      }
     },
     onSuccess: () => {
-      setDraft(''); setBasedOn(undefined); setPhoto(undefined); setPhotoReady(false);
+      setDraft(''); setBasedOn(undefined); setPhotos([]);
       setPhotoError(''); nearEnd.current = true;
     },
     onSettled: async () => {
+      setProgress('');
       await Promise.all([cache.invalidateQueries({ queryKey: ['wa-threads'] }), cache.invalidateQueries({ queryKey: ['wa-chat', thread.id] }),
         cache.invalidateQueries({ queryKey: ['wa-unread'] })]);
     }
@@ -316,22 +348,26 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const changed = basedOn && last && basedOn !== last;
   const field = templateField.exec(draft);
   const disabled = !last || !basedOn || history.isError || send.isPending || !!changed || !!field || !!picker
-    || (photo ? !photoReady : !draft.trim()) || !!photoError;
-  const removePhoto = (error = '') => {
-    setPhoto(undefined);
-    setPhotoReady(false);
+    || (attached ? photos.some(photo => !photo.ready) : !draft.trim()) || !!photoError;
+  const removePhoto = (src: string, error = '') => {
+    setPhotos(current => current.filter(item => item.src !== src));
     setPhotoError(error);
-    if (!draft) setBasedOn(undefined);
+    if (!draft && photos.length === 1) setBasedOn(undefined);
   };
-  const attach = (file: File) => {
-    if (!last || send.isPending || picker) return;
+  const attach = (files: File[]) => {
+    if (!last || send.isPending || picker || !files.length) return;
     send.reset();
-    if (!photoFormats.includes(file.type) || !file.size) return removePhoto('Choisissez une image JPEG, PNG ou WebP.');
-    if (file.size > 8 * 1024 * 1024) return removePhoto('La photo dépasse 8 Mo.');
+    if (photos.length + files.length > maxPhotos) return setPhotoError('5 photos maximum. Réduisez votre sélection.');
+    if (files.some(file => !photoFormats.includes(file.type) || !file.size)) return setPhotoError('Choisissez des images JPEG, PNG ou WebP.');
+    if (files.some(file => file.size > 8 * 1024 * 1024)) return setPhotoError('Chaque photo doit faire 8 Mo maximum.');
+    const added = files.map(file => {
+      const src = URL.createObjectURL(file);
+      previews.current.add(src);
+      return {file, src, ready: false};
+    });
     setPhotoError('');
-    setPhotoReady(false);
     setBasedOn(previous => previous ?? last);
-    setPhoto({ file, src: URL.createObjectURL(file) });
+    setPhotos(prev => [...prev, ...added]);
   };
   const focusDraft = (text: string) => {
     const slot = templateField.exec(text);
@@ -341,7 +377,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const insert = (text: string) => {
     const next = draft.trim() ? draft.trimEnd() + '\n' + text : text;
     if (next.length > 4000) return false;
-    if (!draft.trim() && !photo) setBasedOn(picker);
+    if (!draft.trim() && !attached) setBasedOn(picker);
     setDraft(next);
     setPicker(undefined);
     send.reset();
@@ -365,6 +401,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
         {(!i || date(m.sentAt) !== date(messages[i-1].sentAt)) && <div className="wa-date">{date(m.sentAt)}</div>}
         <article className={m.outgoing ? 'sent' : ''} data-incoming={m.outgoing ? undefined : m.id}>
           {m.outgoing && <b>{m.agentName || 'Téléphone'}</b>}
+          {m.voice && <WhatsAppVoice url={url + '/messages/' + m.id + '/voice'} active={active}/>}
           {m.photo && <WhatsAppPhoto url={url + '/messages/' + m.id + '/photo'} active={active}
             caption={m.text} enlarged={enlarged === m.id} expand={open => setEnlarged(open ? m.id : undefined)}/>}
           {m.text && <p dir="auto">{m.text}</p>}<time>{time(m.sentAt)}{m.outgoing && <Check size={14}/>}</time>
@@ -372,53 +409,59 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
       </div>)}
     </div>
     {history.isError && <p className="wa-error">Actualisation interrompue. Envoi suspendu.</p>}
-    {send.isError && !changed && <p role="alert" className="wa-error">{failure(send.error)}</p>}
+    {send.isError && !changed && <p role="alert" className="wa-error">
+      {attached && confirmed > 0 && <strong>{confirmed === 1 ? '1 photo envoyée. ' : confirmed + ' photos envoyées. '}</strong>}
+      {failure(send.error)}
+    </p>}
     {changed && !send.isPending && <div role="alert" className="wa-error">Nouveau message. Relisez l’échange avant d’envoyer.
       <button onClick={() => { bottom(); setBasedOn(last); send.reset(); }}><ChevronDown size={16}/> J’ai vérifié</button></div>}
     {picker && <QuickPicker close={() => setPicker(undefined)} onInsert={insert}/>}
     {photoError && <div className="wa-error wa-photo-error" role="alert">{photoError}
       <button type="button" aria-label="Fermer l’erreur" onClick={() => setPhotoError('')}><X size={18}/></button>
     </div>}
-    {photo && <div className="wa-attachment">
-      <img key={photo.src} src={photo.src} alt="Aperçu de la photo à envoyer"
-        onLoad={() => setPhotoReady(true)} onError={() => removePhoto('Image illisible. Choisissez une autre photo.')}/>
-      <div><strong dir="auto">{photo.file.name}</strong>
-        <small role="status">{send.isPending ? 'Envoi de la photo…' : !photoReady ? 'Vérification…'
-          : 'Photo · ' + Math.ceil(photo.file.size / 1024).toLocaleString('fr-FR') + ' Ko'}</small></div>
-      <button type="button" className="wa-icon" disabled={send.isPending} aria-label="Retirer la photo"
-        title="Retirer la photo" onClick={() => removePhoto()}><X size={18}/></button>
+    {attached && <div className="wa-attachment">
+      <div className="wa-previews">
+        {photos.map((photo, index) => <div className="wa-preview" key={photo.src}>
+          <img src={photo.src} alt={'Aperçu de la photo ' + (index + 1)} title={photo.file.name}
+            onLoad={() => setPhotos(items => items.map(item => item.src === photo.src ? {...item, ready:true} : item))}
+            onError={() => removePhoto(photo.src, 'Image illisible. Choisissez une autre photo.')}/>
+          <button type="button" disabled={send.isPending} aria-label={photos.length > 1 ? 'Retirer la photo ' + (index + 1) : 'Retirer la photo'}
+            title="Retirer la photo" onClick={() => removePhoto(photo.src)}><X size={14}/></button>
+        </div>)}
+      </div>
+      <small role="status">{progress || (photos.some(item => !item.ready) ? 'Vérification…' :
+        photos.length + '/5 · ' + (photos.length === 1 ? photos[0].file.name : 'Légende sur la première photo'))}</small>
     </div>}
     <div className="wa-quick-bar">
-      <input hidden ref={fileInput} type="file" accept={photoFormats.join(',')} onChange={e => {
-        const file = e.target.files?.[0];
+      <input hidden ref={fileInput} type="file" multiple accept={photoFormats.join(',')} onChange={e => {
+        const files = Array.from(e.target.files || []);
         e.target.value = '';
-        if (file) attach(file);
+        attach(files);
       }}/>
-      <button className="wa-attach" type="button" disabled={!last || send.isPending || !!picker}
-        title="JPEG, PNG ou WebP · 8 Mo maximum" aria-label={photo ? 'Changer la photo' : 'Joindre une photo'}
-        onClick={() => fileInput.current?.click()}><ImagePlus size={16}/>{photo ? 'Changer' : 'Photo'}</button>
+      <button className="wa-attach" type="button" disabled={!last || send.isPending || !!picker || photos.length >= maxPhotos}
+        title="Jusqu’à 5 photos JPEG, PNG ou WebP · 8 Mo chacune" aria-label="Joindre des photos"
+        onClick={() => fileInput.current?.click()}><ImagePlus size={16}/>{attached ? photos.length + '/5' : 'Photos'}</button>
       <button type="button" className="wa-quick-trigger" aria-expanded={!!picker} disabled={!last || send.isPending}
         onClick={() => setPicker(picker ? undefined : last)}><Zap size={15}/> Réponses rapides</button>
       {field && <button type="button" className="wa-fill" onClick={() => focusDraft(draft)}>Compléter {field[0]}</button>}
     </div>
     <form onSubmit={e => { e.preventDefault(); if (!disabled) send.mutate(); }}>
       <textarea ref={input} rows={2} maxLength={4000} disabled={!last || send.isPending}
-        aria-label={photo ? 'Légende facultative' : 'Votre réponse'} placeholder={photo ? 'Légende facultative…' : 'Écrire une réponse…'}
+        aria-label={attached ? 'Légende facultative' : 'Votre réponse'} placeholder={attached ? 'Légende facultative…' : 'Écrire une réponse…'}
         onPaste={e => {
           const files = e.clipboardData.files;
           if (!files.length) return;
           e.preventDefault();
-          if (files.length === 1) attach(files[0]);
-          else removePhoto('Collez une seule photo à la fois.');
+          attach(Array.from(files));
         }}
         value={draft} onChange={e => {
-          if (!photo && (!draft || !e.target.value)) setBasedOn(e.target.value ? last : undefined);
+          if (!attached && (!draft || !e.target.value)) setBasedOn(e.target.value ? last : undefined);
           setDraft(e.target.value);
         }}
         onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
           e.preventDefault(); e.currentTarget.form?.requestSubmit();
         } }}/>
-      <button type="submit" className="btn btn-primary" disabled={disabled} aria-label={photo ? 'Envoyer la photo' : 'Envoyer'}>{send.isPending ? <Loader2 className="animate-spin"/> : <Send size={20}/>}</button>
+      <button type="submit" className="btn btn-primary" disabled={disabled} aria-label={photos.length > 1 ? 'Envoyer les ' + photos.length + ' photos' : attached ? 'Envoyer la photo' : 'Envoyer'}>{send.isPending ? <Loader2 className="animate-spin"/> : <Send size={20}/>}</button>
     </form>
   </div>;
 }
