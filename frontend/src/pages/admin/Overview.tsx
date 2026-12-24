@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -97,7 +98,7 @@ function RecentOrders({ orders, loading, error }: { orders: Order[]; loading: bo
             {orders.slice(0, 5).map(order => (
               <tr key={order.id}>
                 <td><strong>{order.clientNom}</strong><small>{order.clientVille}</small></td>
-                <td>{order.produitNom}<small title={order.orderReference}>{order.orderReference}</small></td>
+                <td>{productLabel(order)}<small title={order.orderReference}>{order.orderReference}</small></td>
                 <td><strong>{formatCurrency(order.montant)}</strong></td>
                 <td><span className="ag-ov-status" data-status={order.status}>{getStatusLabel(order.status)}</span></td>
               </tr>

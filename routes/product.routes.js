@@ -2,6 +2,7 @@ import express from 'express';
 
 import { body, validationResult } from 'express-validator';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
+import { productOptions, ProductOptionError } from '../utils/product-options.js';
 
 const router = express.Router();
 import prisma from '../config/prisma.js';
@@ -194,6 +195,7 @@ router.post('/', authorize('ADMIN'), [
 
     const product = await prisma.product.create({
       data: {
+        ...productOptions(req.body),
         code,
         nom,
         description,
@@ -225,6 +227,7 @@ router.post('/', authorize('ADMIN'), [
 
     res.status(201).json({ product, message: 'Produit créé avec succès.' });
   } catch (error) {
+    if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
     console.error('Erreur création produit:', error);
     res.status(500).json({ error: 'Erreur lors de la création du produit.' });
   }
@@ -281,7 +284,7 @@ router.put('/:id', authorize('ADMIN'), async (req, res) => {
       }
     }
 
-    const updateData = {};
+    const updateData = productOptions(req.body);
     if (code) updateData.code = code;
     if (nom) updateData.nom = nom;
     if (description !== undefined) updateData.description = description;
@@ -316,6 +319,7 @@ router.put('/:id', authorize('ADMIN'), async (req, res) => {
 
     res.json({ product, message: 'Produit modifié avec succès.' });
   } catch (error) {
+    if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
     console.error('Erreur modification produit:', error);
     
     // Gérer les erreurs Prisma spécifiques

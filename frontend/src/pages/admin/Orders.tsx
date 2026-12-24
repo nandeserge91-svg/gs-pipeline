@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Search, Filter, Trash2, Calendar, Package, X, RefreshCw, RotateCcw, MessageSquare, ArrowUpCircle, ArrowDownCircle, Plus } from 'lucide-react';
@@ -425,7 +426,7 @@ export default function Orders() {
                       <td className="py-3 px-4 text-sm">{order.clientNom}</td>
                       <td className="py-3 px-4 text-sm">{order.clientTelephone}</td>
                       <td className="py-3 px-4 text-sm">{order.clientVille}</td>
-                      <td className="py-3 px-4 text-sm">{order.produitNom}</td>
+                      <td className="py-3 px-4 text-sm">{productLabel(order)}</td>
                       <td className="py-3 px-4 text-sm font-medium">{formatCurrency(order.montant)}</td>
                       <td className="py-3 px-4 text-sm">
                         {order.caller ? (
@@ -583,7 +584,7 @@ export default function Orders() {
               <span className="text-sm">
                 <strong>Client :</strong> {orderToDelete.clientNom}
                 <br />
-                <strong>Produit :</strong> {orderToDelete.produitNom}
+                <strong>Produit :</strong> {productLabel(orderToDelete)}
                 <br />
                 <strong>Montant :</strong> {formatCurrency(orderToDelete.montant)}
               </span>

@@ -13,6 +13,7 @@ import {
   scheduleExpressReminders
 } from '../services/express-reminder.service.js';
 import { cleanPhoneNumber } from '../utils/phone.util.js';
+import { manualProduct, orderOptions, ProductOptionError } from '../utils/product-options.js';
 import { startOfAppDay, endOfAppDay, startOfTodayAppDay } from '../utils/appDayBounds.js';
 import { montantApresChangementQuantite } from '../utils/price-by-quantity.util.js';
 import { enqueueCfaDelivery } from '../services/cfa-delivery-notice.service.js';
@@ -373,20 +374,23 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
     // Déterminer le statut initial (A_APPELER par défaut pour les commandes manuelles)
     const initialStatus = req.body.status || 'A_APPELER';
 
+    // Les anciens clients sans fiche produit peuvent toujours transmettre un libellé libre.
+    const product = req.body.productId != null || req.body.sourcePage === 'CREATION_MANUELLE'
+      ? await manualProduct(prisma, req.body.productId, req.body)
+      : { productId: null, produitNom: req.body.produitNom, ...orderOptions(null, req.body) };
     const orderData = {
       clientNom: req.body.clientNom,
       clientTelephone: cleanedPhone,
       clientVille: req.body.clientVille,
       clientCommune: req.body.clientCommune,
       clientAdresse: req.body.clientAdresse,
-      produitNom: req.body.produitNom,
+      ...product,
       produitPage: req.body.produitPage,
       quantite: req.body.quantite,
       montant: req.body.montant,
       sourceCampagne: req.body.sourceCampagne,
       sourcePage: req.body.sourcePage,
-      status: initialStatus,
-      productId: req.body.productId ? parseInt(req.body.productId) : null
+      status: initialStatus
     };
 
     const order = await prisma.order.create({
@@ -428,6 +432,7 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
 
     res.status(201).json({ order, message: 'Commande créée avec succès.' });
   } catch (error) {
+    if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
     console.error('Erreur création commande:', error);
     res.status(500).json({ error: 'Erreur lors de la création de la commande.' });
   }
@@ -1258,6 +1263,14 @@ router.put('/:id', authorize('ADMIN', 'GESTIONNAIRE'), async (req, res) => {
     delete updateData.attribution;
     delete updateData.deliveredAt;
 
+    if (['productId', 'codeModele', 'couleur', 'taille'].some(field => Object.hasOwn(updateData, field))) {
+      const current = await prisma.order.findUnique({ where: { id: parseInt(id) } });
+      if (!current) return res.status(404).json({ error: 'Commande non trouvée.' });
+      const target = updateData.productId === undefined ? current.productId : updateData.productId;
+      const choices = Number(target) === current.productId ? { ...current, ...updateData } : updateData;
+      Object.assign(updateData, await manualProduct(prisma, target, choices));
+    }
+
     const order = await prisma.order.update({
       where: { id: parseInt(id) },
       data: updateData,
@@ -1273,6 +1286,7 @@ router.put('/:id', authorize('ADMIN', 'GESTIONNAIRE'), async (req, res) => {
 
     res.json({ order, message: 'Commande modifiée avec succès.' });
   } catch (error) {
+    if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
     console.error('Erreur modification commande:', error);
     res.status(500).json({ error: 'Erreur lors de la modification de la commande.' });
   }

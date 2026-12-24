@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, Calendar, Package, MapPin, Phone, TrendingUp, TrendingDown, DollarSign, Eye } from 'lucide-react';
@@ -244,7 +245,7 @@ export default function History() {
                         {order.clientVille || '-'}
                       </div>
                     </td>
-                    <td className="py-3 px-4 text-sm">{order.produitNom || '-'}</td>
+                    <td className="py-3 px-4 text-sm">{productLabel(order) || '-'}</td>
                     <td className="py-3 px-4 text-sm font-medium">
                       {order.status === 'LIVREE' ? (
                         <span className="text-green-600">{formatCurrency(order.prixTotal || 0)}</span>
@@ -326,7 +327,7 @@ export default function History() {
                     </div>
                     <div>
                       <p className="text-sm text-gray-600">Produit</p>
-                      <p className="font-medium">{selectedOrder.produitNom || '-'}</p>
+                      <p className="font-medium">{productLabel(selectedOrder) || '-'}</p>
                     </div>
                     <div>
                       <p className="text-sm text-gray-600">Quantité</p>

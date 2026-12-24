@@ -62,6 +62,8 @@ router.get('/lists', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK'), a
             clientVille: true,
             clientAdresse: true,
             produitNom: true,
+            couleur: true, codeModele: true, taille: true,
+            quantite: true,
             montant: true,
             status: true,
             noteAppelant: true,

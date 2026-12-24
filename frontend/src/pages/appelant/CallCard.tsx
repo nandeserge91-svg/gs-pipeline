@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { Calendar, Clock, Edit2, MapPin, MessageCircle, Package, Phone, Pin, StickyNote, Tag } from 'lucide-react';
 import { formatCurrency, formatDateTime, getStatusLabel, isRetargetingOrder } from '@/utils/statusHelpers';
 import type { Order } from '@/types';
@@ -40,7 +41,7 @@ export function CallCard({ order, selected, toggle, edit, process, schedule }: C
       </a>
       <div className="call-product">
         <Package size={16} />
-        <span title={order.produitNom}>{order.produitNom}</span>
+        <span title={productLabel(order)}>{productLabel(order)}</span>
       </div>
       {order.noteGestionnaire && <div className="call-note" title={order.noteGestionnaire}>
         <StickyNote size={14} /><span>{order.noteGestionnaire}</span>

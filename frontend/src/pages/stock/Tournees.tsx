@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -1235,7 +1236,7 @@ export default function Tournees() {
                             <p className="text-xs text-gray-500">{order.clientVille}</p>
                           </td>
                           <td className="px-3 py-3">
-                            <p className="max-w-[160px] truncate" title={order.produitNom}>{order.produitNom}</p>
+                            <p className="max-w-[200px] break-words">{productLabel(order)}</p>
                           </td>
                           <td className="px-3 py-3 text-center font-semibold text-teal-800">×{order.quantite}</td>
                           <td className="whitespace-nowrap px-3 py-3 text-right font-medium">{formatCurrency(order.montant)}</td>
@@ -1424,7 +1425,7 @@ export default function Tournees() {
                       <div key={order.id} className="bg-white p-3 rounded-lg border border-orange-200">
                         <div className="mb-2">
                           <p className="text-sm font-medium text-gray-900">
-                            {order.product?.nom || order.produitNom} (Qté: {order.quantite})
+                            {productLabel(order, order.product?.nom || order.produitNom)} (Qté: {order.quantite})
                           </p>
                           <p className="text-xs text-gray-600">
                             {order.clientNom} - {order.clientVille}
@@ -1673,7 +1674,7 @@ export default function Tournees() {
                               </div>
                             </td>
                             <td className="px-3 py-2" style={{ maxWidth: '150px' }}>
-                              <div className="truncate" title={order.produitNom}>{order.produitNom}</div>
+                              <div className="break-words">{productLabel(order)}</div>
                             </td>
                             <td className="px-3 py-2 text-center">
                               <span className="font-semibold text-teal-800">×{order.quantite}</span>

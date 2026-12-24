@@ -40,6 +40,9 @@ export interface Order {
   produitNom: string;
   produitPage?: string;
   productId?: number | null;
+  couleur?: string | null;
+  codeModele?: string | null;
+  taille?: string | null;
   quantite: number;
   montant: number;
   sourceCampagne?: string;
@@ -184,6 +187,9 @@ export interface Product {
   code: string;
   nom: string;
   description?: string;
+  couleurs?: string[];
+  codesModele?: string[];
+  tailles?: string[];
   prixUnitaire: number;
   stockActuel: number;
   stockExpress: number;

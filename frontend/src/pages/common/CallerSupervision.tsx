@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Users, TrendingUp, Phone, CheckCircle, XCircle, PhoneOff, Eye } from 'lucide-react';
@@ -335,7 +336,7 @@ export default function CallerSupervision() {
                         </div>
                         <p className="text-sm text-gray-600">📞 {order.clientTelephone}</p>
                         <p className="text-sm text-gray-600">📍 {order.clientVille}</p>
-                        <p className="text-sm text-gray-600">📦 {order.produitNom}</p>
+                        <p className="text-sm text-gray-600">📦 {productLabel(order)}</p>
                         {order.noteAppelant && (
                           <p className="text-xs text-gray-500 mt-2 italic">Note: {order.noteAppelant}</p>
                         )}

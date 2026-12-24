@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -470,7 +471,7 @@ export default function Orders() {
             <h3>{selectedOrder.clientNom}</h3>
             <p>{[selectedOrder.clientVille, selectedOrder.clientAdresse].filter(Boolean).join(' · ')}</p>
             <a href={'tel:' + selectedOrder.clientTelephone}>{selectedOrder.clientTelephone}</a>
-            <div><span>{selectedOrder.produitNom} × {selectedOrder.quantite}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
+            <div><span>{productLabel(selectedOrder)} × {selectedOrder.quantite}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
             {selectedOrder.noteGestionnaire && <p className="call-note"><StickyNote size={15} />{selectedOrder.noteGestionnaire}</p>}
           </div>
           <label className="call-field">Note facultative
@@ -541,7 +542,7 @@ export default function Orders() {
           <div className="call-overview">
             <h3>{selectedOrder.clientNom}</h3>
             <p>{selectedOrder.orderReference}</p>
-            <div><span>{selectedOrder.produitNom} × {selectedOrder.quantite}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
+            <div><span>{productLabel(selectedOrder)} × {selectedOrder.quantite}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
           </div>
           <label className="call-field">Nouvelle quantité
             <input type="number" min="1" value={newQuantite} required

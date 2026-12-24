@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, Filter, Calendar, Phone, MapPin, Package, User, Download } from 'lucide-react';
@@ -142,7 +143,7 @@ export default function ClientDatabase() {
         order.clientVille,
         order.clientCommune || 'N/A',
         order.clientAdresse || 'N/A',
-        order.produitNom,
+        productLabel(order),
         order.quantite,
         `${order.montant} FCFA`,
         getStatusLabel(order.status),
@@ -420,7 +421,7 @@ export default function ClientDatabase() {
                       </div>
                     </td>
                     <td className="py-3 px-4 text-sm text-gray-700">
-                      {order.produitNom}
+                      {productLabel(order)}
                       <div className="text-xs text-gray-500">Qté: {order.quantite}</div>
                     </td>
                     <td className="py-3 px-4 text-sm font-medium text-gray-900">
@@ -512,7 +513,7 @@ export default function ClientDatabase() {
                 </div>
                 <div>
                   <p className="text-sm text-gray-600">Produit</p>
-                  <p className="font-medium">{selectedOrder.produitNom}</p>
+                  <p className="font-medium">{productLabel(selectedOrder)}</p>
                 </div>
                 <div>
                   <p className="text-sm text-gray-600">Quantité</p>

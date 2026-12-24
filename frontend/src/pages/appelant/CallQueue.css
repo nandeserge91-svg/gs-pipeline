@@ -119,7 +119,7 @@
 .call-product svg {color:var(--ag-muted); margin-top:2px}
 .call-note {color:#54457d; background:#f5f2ff; padding:7px 9px; border-radius:8px}
 .call-note svg {margin-top:2px}
-.call-product span,.call-note span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden}
+.call-note span {display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden}
 .call-price {margin-top:auto; flex-wrap:wrap; padding-top:9px; border-top:1px solid var(--ag-line)}
 .call-price strong {font-size:17px; font-weight:800; letter-spacing:-.02em}
 .ag-calls .call-price > div {gap:6px; min-height:32px; font-size:13px; color:var(--ag-muted)}

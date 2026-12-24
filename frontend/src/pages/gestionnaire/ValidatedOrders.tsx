@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, Search, Edit2, MapPin, MessageSquare, Trash2 } from 'lucide-react';
@@ -270,7 +271,7 @@ export default function ValidatedOrders() {
                     <td className="py-3 px-4 text-sm text-gray-500">
                       {order.clientAdresse || order.clientCommune || '-'}
                     </td>
-                    <td className="py-3 px-4 text-sm">{order.produitNom}</td>
+                    <td className="py-3 px-4 text-sm">{productLabel(order)}</td>
                     <td className="py-3 px-4 text-sm font-semibold text-primary-600">
                       {order.quantite}
                     </td>
@@ -403,7 +404,7 @@ export default function ValidatedOrders() {
               <p className="font-semibold">{selectedOrder.clientNom}</p>
               
               <p className="text-sm text-gray-600 mt-2 mb-1">Produit</p>
-              <p className="font-semibold">{selectedOrder.produitNom}</p>
+              <p className="font-semibold">{productLabel(selectedOrder)}</p>
               
               <p className="text-sm text-gray-600 mt-2 mb-1">Quantité actuelle</p>
               <p className="font-semibold text-primary-600">{selectedOrder.quantite}</p>

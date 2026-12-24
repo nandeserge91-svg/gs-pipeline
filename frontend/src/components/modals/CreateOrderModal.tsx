@@ -1,9 +1,12 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Package, User, Phone, MapPin, ShoppingCart } from 'lucide-react';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { ordersApi, productsApi } from '@/lib/api';
 import { calculatePriceByQuantity } from '@/utils/priceByQuantity';
+import { OrderOptions } from '@/components/ProductOptions';
+import { options, productLabel, type Selection } from '@/utils/productOptions';
+import type { Product } from '@/types';
 
 interface CreateOrderModalProps {
   onClose: () => void;
@@ -13,10 +16,8 @@ interface OrderFormData {
   clientNom: string;
   clientTelephone: string;
   clientVille: string;
-  produitNom: string;
   productId: number | null;
   quantite: number;
-  montant: number;
   sourcePage?: string;
 }
 
@@ -25,10 +26,8 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
     clientNom: '',
     clientTelephone: '',
     clientVille: '',
-    produitNom: '',
     productId: null,
     quantite: 1,
-    montant: 0,
     sourcePage: 'CREATION_MANUELLE',
   });
 
@@ -40,24 +39,26 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
     queryFn: () => productsApi.getAll({ actif: true }),
   });
 
-  const products = productsData?.products || [];
-
-  // Calculer automatiquement le montant basé sur le produit et la quantité
-  useEffect(() => {
-    if (formData.productId && formData.quantite > 0) {
-      const selectedProduct = products.find((p: any) => p.id === formData.productId);
-      if (selectedProduct) {
-        // Prix selon la quantité (prix variantes), même règle que le serveur
-        const price = calculatePriceByQuantity(selectedProduct, formData.quantite);
-
-        setFormData(prev => ({ ...prev, montant: price }));
-      }
-    }
-  }, [formData.productId, formData.quantite, products]);
+  const products: Product[] = productsData?.products || [];
+  const product = products.find(item => item.id === formData.productId);
+  const [selection, setSelection] = useState<Selection>({});
+  const selected: Selection = {};
+  const missing: string[] = [];
+  for (const { list, field, label } of options) {
+    const values = product?.[list];
+    if (!values?.length) continue;
+    const value = selection[field];
+    if (value && values.includes(value)) selected[field] = value;
+    else missing.push(label.toLowerCase());
+  }
+  const montant = product ? calculatePriceByQuantity(product, formData.quantite) : 0;
 
   const mutation = useMutation({
     mutationFn: () => ordersApi.create({
       ...formData,
+      ...selected,
+      produitNom: product?.nom,
+      montant,
       status: 'A_APPELER', // Statut par défaut pour création manuelle
     }),
     onSuccess: () => {
@@ -70,20 +71,10 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       onClose();
     },
     onError: (error: any) => {
+      if (error.response?.status === 400) queryClient.invalidateQueries({queryKey: ['products']});
       toast.error(error.response?.data?.error || 'Erreur lors de la création de la commande');
     },
   });
-
-  const handleProductChange = (productId: number) => {
-    const selectedProduct = products.find((p: any) => p.id === productId);
-    if (selectedProduct) {
-      setFormData(prev => ({
-        ...prev,
-        productId,
-        produitNom: selectedProduct.nom,
-      }));
-    }
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,7 +92,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       toast.error('Veuillez saisir la ville');
       return;
     }
-    if (!formData.produitNom.trim()) {
+    if (!product) {
       toast.error('Veuillez sélectionner un produit');
       return;
     }
@@ -109,11 +100,11 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       toast.error('La quantité doit être au moins 1');
       return;
     }
-    if (!formData.productId) {
-      toast.error('Veuillez sélectionner un produit');
+    if (missing.length) {
+      toast.error('Choix à compléter · ' + missing.join(', '));
       return;
     }
-    if (formData.montant <= 0) {
+    if (montant <= 0) {
       toast.error('Erreur de calcul du prix. Veuillez vérifier le produit sélectionné.');
       return;
     }
@@ -229,11 +220,14 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
                 id="create-order-product"
                 aria-required="true"
                 value={formData.productId || ''}
-                onChange={(e) => handleProductChange(parseInt(e.target.value))}
+                onChange={e => {
+                  setSelection({});
+                  setFormData(prev => ({ ...prev, productId: Number(e.target.value) || null }));
+                }}
                 className="input"
               >
                 <option value="">Sélectionner un produit</option>
-                {products.map((product: any) => (
+                {products.map(product => (
                   <option key={product.id} value={product.id}>
                     {product.nom} - {product.code}
                   </option>
@@ -257,13 +251,20 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
               />
             </div>
 
+            {product && <OrderOptions product={product} selection={selected} change={setSelection}/>}
+            {missing.length > 0 && <p role="status" className="col-span-full text-sm font-semibold text-amber-800">
+              Choix à compléter · {missing.join(', ')}
+            </p>}
             {/* Prix calculé */}
-            {formData.productId && formData.quantite > 0 && formData.montant > 0 && (
+            {product && formData.quantite > 0 && montant > 0 && (
               <div className="col-span-full rounded-2xl bg-[#e3f0ff] p-4" aria-live="polite">
+                {!!Object.keys(selected).length && <p className="mb-2 break-words font-semibold">
+                  {productLabel({...selected, produitNom: product.nom})}
+                </p>}
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
                   <span className="text-sm font-semibold">Montant Total</span>
                   <strong className="text-xl font-extrabold tabular-nums tracking-tight sm:text-2xl">
-                    {formData.montant.toLocaleString()}
+                    {montant.toLocaleString()}
                     <span className="ml-1 text-sm">FCFA</span>
                   </strong>
                 </div>
@@ -287,7 +288,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
             <button
               type="submit"
               className="btn btn-primary order-1 sm:order-2"
-              disabled={mutation.isPending}
+              disabled={mutation.isPending || missing.length > 0}
             >
               {mutation.isPending ? 'Création...' : 'Créer la commande'}
             </button>

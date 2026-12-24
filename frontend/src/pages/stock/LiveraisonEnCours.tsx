@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -362,7 +363,7 @@ const LiveraisonEnCours = () => {
                                 {getStatusBadge(cmd.status)}
                               </div>
                               <div className="text-sm text-gray-600 space-y-1">
-                                <p>📦 {cmd.produitNom} <span className="font-medium">×{cmd.quantite}</span></p>
+                                <p>📦 {productLabel(cmd)} <span className="font-medium">×{cmd.quantite}</span></p>
                                 <p>👤 {cmd.clientNom}</p>
                                 <p className="text-xs text-gray-500">
                                   📅 {new Date(cmd.deliveryDate || cmd.createdAt).toLocaleDateString('fr-FR')}

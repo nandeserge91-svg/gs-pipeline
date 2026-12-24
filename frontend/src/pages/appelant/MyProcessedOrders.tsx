@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { CheckCircle, XCircle, PhoneOff, Search, Calendar } from 'lucide-react';
@@ -201,7 +202,7 @@ export default function MyProcessedOrders() {
                 <div className="grid grid-cols-2 gap-3 pt-3 border-t border-gray-100">
                   <div>
                     <p className="text-xs text-gray-500">Produit</p>
-                    <p className="text-sm font-medium text-gray-900">{order.produitNom}</p>
+                    <p className="text-sm font-medium text-gray-900">{productLabel(order)}</p>
                   </div>
                   <div>
                     <p className="text-xs text-gray-500">Quantité</p>

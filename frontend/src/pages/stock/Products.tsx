@@ -6,6 +6,8 @@ import { api } from '@/lib/api';
 import { formatCurrency } from '@/utils/statusHelpers';
 import type { Product } from '@/types';
 import { useAuthStore } from '@/store/authStore';
+import { ProductOptionsEditor } from '@/components/ProductOptions';
+import { editOptions, prepareOptions, options } from '@/utils/productOptions';
 
 const DEFAULT_MARKETING_TEMPLATES = {
   marketingTemplateJ3: "Bonjour {prenom}, {produit} est toujours disponible. Voir l'offre : {lien} - AFGestion",
@@ -27,6 +29,7 @@ export default function Products() {
   const [showMarketingModal, setShowMarketingModal] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<any>(null);
+  const [characteristics, setCharacteristics] = useState(() => editOptions());
   const [adjustQuantity, setAdjustQuantity] = useState('');
   const [adjustType, setAdjustType] = useState('APPROVISIONNEMENT');
   const [adjustMotif, setAdjustMotif] = useState('');
@@ -75,6 +78,7 @@ export default function Products() {
   const createProductMutation = useMutation({
     mutationFn: async (productData: any) => {
       const { data } = await api.post('/products', {
+        ...productData.options,
         code: productData.code,
         nom: productData.nom,
         description: productData.description || '',
@@ -134,6 +138,7 @@ export default function Products() {
   const updateProductMutation = useMutation({
     mutationFn: async ({ id, productData }: any) => {
       const { data } = await api.put(`/products/${id}`, {
+        ...productData.options,
         code: productData.code,
         nom: productData.nom,
         description: productData.description || '',
@@ -202,7 +207,9 @@ export default function Products() {
       return;
     }
 
-    createProductMutation.mutate(newProduct);
+    const result = prepareOptions(characteristics);
+    if (result.error) return toast.error(result.error);
+    createProductMutation.mutate({...newProduct, options: result.lists});
   };
 
   const handleAdjustStock = () => {
@@ -226,6 +233,7 @@ export default function Products() {
 
   const openEditModal = (product: any) => {
     setSelectedProduct(product);
+    setCharacteristics(editOptions(product));
     setEditProduct({
       code: product.code,
       nom: product.nom,
@@ -292,9 +300,11 @@ export default function Products() {
       return;
     }
 
+    const result = prepareOptions(characteristics);
+    if (result.error) return toast.error(result.error);
     updateProductMutation.mutate({
       id: selectedProduct.id,
-      productData: editProduct
+      productData: {...editProduct, options: result.lists}
     });
   };
 
@@ -316,7 +326,7 @@ export default function Products() {
         </div>
         {canManageProducts && (
           <button
-            onClick={() => setShowAddProductModal(true)}
+            onClick={() => { setCharacteristics(editOptions()); setShowAddProductModal(true); }}
             className="btn btn-primary flex items-center justify-center gap-2 whitespace-nowrap"
           >
             <Plus size={20} />
@@ -384,6 +394,13 @@ export default function Products() {
                   <div className="flex-1">
                     <h3 className="font-semibold text-lg text-gray-900">{product.nom}</h3>
                     <p className="text-sm text-gray-600">{product.code}</p>
+                    {options.some(({list}) => product[list]?.length) &&
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {options.map(({list,title}) => !!product[list]?.length &&
+                          <span className="rounded-lg bg-[#e3f5ef] px-2 py-1 text-xs text-[#075f54]" key={list}>
+                            {title} · {product[list]?.length}
+                          </span>)}
+                      </div>}
                   </div>
                   {isLowStock && (
                     <AlertTriangle size={24} className="text-red-500" />
@@ -733,6 +750,7 @@ export default function Products() {
             <h2 className="text-xl font-bold mb-4">Modifier le produit</h2>
             
             <div className="space-y-4">
+              <ProductOptionsEditor draft={characteristics} change={setCharacteristics}/>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Code (product_key) <span className="text-red-500">*</span>
@@ -960,6 +978,7 @@ export default function Products() {
             <h2 className="text-xl font-bold mb-4">Ajouter un produit</h2>
             
             <div className="space-y-4">
+              <ProductOptionsEditor draft={characteristics} change={setCharacteristics}/>
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-2">
                   Code (product_key) <span className="text-red-500">*</span>

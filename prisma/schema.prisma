@@ -87,6 +87,10 @@ model Order {
   produitPage     String?
   productId       Int?        // Lien vers le produit (optionnel pour rétrocompatibilité)
   product         Product?    @relation("ProductOrders", fields: [productId], references: [id])
+  // Choix au moment de la commande, conservés si le catalogue change.
+  couleur         String?
+  codeModele      String?
+  taille          String?
   quantite        Int         @default(1)
   montant         Float
   
@@ -326,6 +330,9 @@ model Product {
   code         String   @unique  // Code/référence produit
   nom          String
   description  String?
+  couleurs     String[] @default([])
+  codesModele  String[] @default([])
+  tailles      String[] @default([])
   prixUnitaire Float    // Prix par défaut (si pas de prix par quantité)
   prix1        Float?   // Prix pour 1 unité
   prix2        Float?   // Prix pour 2 unités

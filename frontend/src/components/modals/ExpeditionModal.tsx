@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ordersApi } from '@/lib/api';
@@ -74,7 +75,7 @@ export default function ExpeditionModal({ order, onClose }: ExpeditionModalProps
               <strong>Ville :</strong> {order.clientVille}
             </p>
             <p>
-              <strong>Produit :</strong> {order.produitNom} (x{order.quantite})
+              <strong>Produit :</strong> {productLabel(order)} (x{order.quantite})
             </p>
             <div className="mt-3 border-t border-black/10 pt-3 tabular-nums">
               <p className="text-sm font-medium">

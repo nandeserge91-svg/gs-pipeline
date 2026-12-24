@@ -1,0 +1,9 @@
+ALTER TABLE "products"
+  ADD COLUMN "couleurs" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  ADD COLUMN "codesModele" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[],
+  ADD COLUMN "tailles" TEXT[] NOT NULL DEFAULT ARRAY[]::TEXT[];
+
+ALTER TABLE "orders"
+  ADD COLUMN "couleur" TEXT,
+  ADD COLUMN "codeModele" TEXT,
+  ADD COLUMN "taille" TEXT;

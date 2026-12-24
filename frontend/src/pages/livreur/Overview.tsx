@@ -1,3 +1,4 @@
+import { productLabel } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Package, CheckCircle, XCircle, TrendingUp, Truck } from 'lucide-react';
@@ -210,7 +211,7 @@ export default function Overview() {
                 </div>
                 <div className="border-t border-blue-200 pt-2 mt-2">
                   <p className="text-sm text-gray-700">
-                    <strong>Produit :</strong> {order.produitNom} (x{order.quantite})
+                    <strong>Produit :</strong> {productLabel(order)} (x{order.quantite})
                   </p>
                   <p className="text-xs text-gray-600 mt-1">
                     <strong>Paiement :</strong> {order.modePaiement} - {order.referencePayment}
@@ -305,7 +306,7 @@ export default function Overview() {
               
               <div className="p-3 bg-gray-50 rounded-lg">
                 <p className="text-sm text-gray-600">Produit</p>
-                <p className="font-medium text-gray-900">{selectedExpedition.produitNom}</p>
+                <p className="font-medium text-gray-900">{productLabel(selectedExpedition)}</p>
               </div>
             </div>
 
