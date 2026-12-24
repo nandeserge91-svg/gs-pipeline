@@ -5,6 +5,7 @@ import express from 'express';
 import web from 'whatsapp-web.js';
 import { InboxClient, WebInbox, parseEvent, publicEntry } from '../services/web-inbox.service.js';
 import { webInboxRoutes } from '../routes/web-inbox.routes.js';
+import { InboxUpdates } from '../services/inbox-updates.js';
 
 const customer = '2250100000000@c.us';
 const account = '2250700000000@c.us';
@@ -75,6 +76,51 @@ async function serve(t, box) {
     body: data instanceof FormData ? data : JSON.stringify(data)
   });
 }
+
+test('Attente des changements sans données client, lectures individuelles et nettoyage', () => {
+  const updates = new InboxUpdates();
+  const initial = updates.snapshot('', 1);
+  assert.ok(initial.reset);
+  const res = new EventEmitter();
+  const replies = [];
+  res.json = data => replies.push(data);
+  updates.watch(res, initial.cursor, 1);
+  assert.equal(updates.listeners.size, 1);
+  updates.changed({ userId: 2 });
+  assert.equal(updates.snapshot(initial.cursor, 1).seen, false);
+  assert.equal(updates.snapshot(initial.cursor, 2).seen, true);
+  updates.changed({ threadId: 4 });
+  updates.changed({ threadId: 4 });
+  updates.changed({ threadId: 9 });
+  assert.deepEqual(updates.snapshot(initial.cursor, 1).threads, [4, 9]);
+  res.emit('close');
+  assert.equal(updates.listeners.size, 0);
+  assert.equal(replies.length, 0);
+  for (let i = 0; i < 130; i++) updates.changed({ threadId: i + 1 });
+  assert.ok(updates.snapshot(initial.cursor, 1).reset);
+  const old = updates.snapshot('', 1).cursor;
+  updates.reset();
+  assert.ok(updates.snapshot(old, 1).reset);
+});
+
+test('Seuls les rôles WhatsApp peuvent attendre les changements et les rafales sont groupées', async t => {
+  const box = new WebInbox(null, () => new FakeClient());
+  const request = await serve(t, box);
+  assert.equal((await request('/changes','LIVREUR')).status,403);
+  const { cursor } = await (await request('/changes')).json();
+  const path = '/changes?since=' + encodeURIComponent(cursor);
+  const pending = request(path);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  box.updates.changed({ threadId: 8 });
+  box.updates.changed({ threadId: 8 });
+  const response = await pending;
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const data = await response.json();
+  assert.deepEqual(data, { cursor: box.updates.snapshot('', 2).cursor, threads:[8], seen:false });
+  assert.equal(box.updates.listeners.size, 0);
+  box.state = 'ready';
+  assert.ok((await (await request(path)).json()).reset);
+});
 
 test('QR réservé à l’admin, non mis en cache, retiré après la connexion', async t => {
   const client = new FakeClient();
@@ -280,23 +326,30 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   box.connect();
   client.emit('ready');
   box.account = fixture;
+  const start = box.updates.snapshot('', 2).cursor;
   client.emit('message_create', sample);
   client.emit('message_create', sample);
   await box.tasks.get(customer);
   const list = await (await request('/threads?waiting=true')).json();
   assert.equal(list.threads.length, 1);
   const thread = list.threads[0];
+  const change = box.updates.snapshot(start, 2);
+  assert.deepEqual(change.threads, [thread.id]);
+  assert.equal(box.updates.revision, 1);
   const path = '/threads/' + thread.id;
   const unread = async role => (await request('/unread',role)).json();
   assert.deepEqual(await unread(), {total:1,byThread:{[thread.id]:1}});
   assert.equal((await request(path + '/seen',null,{ids:[]})).status,400);
   assert.equal((await request(path + '/seen',null,{ids:[thread.last.id]})).status,204);
+  assert.ok(box.updates.snapshot(change.cursor, 2).seen);
+  assert.equal(box.updates.snapshot(change.cursor, 1).seen, false);
   assert.equal((await unread()).total,0);
   assert.equal((await unread('ADMIN')).total,1);
   const send = () => request(path + '/reply', 'APPELANT', {text:'Oui', lastId:thread.last.id, to:'999999@c.us'});
   assert.deepEqual((await Promise.all([send(),send()])).map(r=>r.status).sort(), [200,409]);
   await box.tasks.get(customer);
   assert.deepEqual(client.sent,[{to:customer,body:'Oui'}]);
+  assert.deepEqual(box.updates.snapshot(change.cursor, 1).threads, [thread.id]);
   const history = await (await request(path)).json();
   assert.equal(history.messages.length,2);
   assert.equal(history.messages[1].agentName, 'Awa Test');

@@ -6,6 +6,8 @@ import { ArrowLeft, Check, ChevronDown, AlertCircle, ImagePlus, Loader2, Message
 import { QuickPicker, TemplateManager } from './WhatsAppReplies';
 import { WhatsAppVoice } from './WhatsAppVoice';
 import { WhatsAppPhoto } from './WhatsAppPhoto';
+import { useInboxChanges } from './useInboxChanges';
+import { prepareWhatsAppPhoto } from '@/utils/whatsAppPhoto';
 import { isAxiosError } from 'axios';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
@@ -27,12 +29,17 @@ const states = {
 const label = (t: Thread) => t.name || t.phone || 'Client ' + t.id;
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: true };
+const fresh = {
+  // La reprise de /changes récupère les nouveautés, y compris après un changement d'onglet.
+  gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false,
+  refetchInterval: ({ state }: { state: { status: string } }): number | false =>
+    state.status === 'error' ? 15000 : false,
+};
 type Unread = { total: number, byThread: Record<number, number> };
 function useUnread(enabled: boolean) {
   const userId = useAuthStore(s => s.user?.id);
   return useQuery({
-    queryKey: ['wa-unread', userId], ...fresh, enabled, refetchInterval: 5000,
+    queryKey: ['wa-unread', userId], ...fresh, enabled,
     queryFn: async ({ signal }) => (await api.get<Unread>(path + '/unread', { signal, timeout: 6000 })).data
   }).data;
 }
@@ -103,11 +110,12 @@ export function WhatsAppShortcut() {
 }
 
 export default function WhatsAppInbox({ active = true, dismiss }: { active?: boolean, dismiss?: () => void }) {
+  useInboxChanges();
   const admin = useAuthStore(s => s.user?.role === 'ADMIN');
   const unread = useUnread(!dismiss);
   const cache = useQueryClient();
   const status = useQuery({
-    queryKey: ['wa-status', admin], ...fresh, enabled: active, refetchInterval: 3000,
+    queryKey: ['wa-status', admin], ...fresh, enabled: active,
     queryFn: async ({ signal }) => (await api.get<Status>(path + '/status', { signal, timeout: 6000 })).data
   });
   const action = useMutation({
@@ -182,7 +190,7 @@ function Mailbox({active, unread = {}}: {active: boolean, unread?: Unread['byThr
     return () => window.clearTimeout(timer);
   }, [search]);
   const list = useQuery({
-    queryKey: ['wa-threads', q, filter, limit], ...fresh, enabled: active, refetchInterval: 4500,
+    queryKey: ['wa-threads', q, filter, limit], ...fresh, enabled: active,
     queryFn: async ({ signal }) => (await api.get<{threads: Thread[], more: boolean}>(path + '/threads',
       { signal, params: { q, waiting: filter, limit }, timeout: 10000 })).data
   });
@@ -250,7 +258,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const nearEnd = useRef(true);
   const url = path + '/threads/' + thread.id;
   const history = useQuery({
-    queryKey: ['wa-chat', thread.id, limit], ...fresh, enabled: active, refetchInterval: 3000,
+    queryKey: ['wa-chat', thread.id, limit], ...fresh, enabled: active,
     queryFn: async ({ signal }) => (await api.get<{messages: Message[], more: boolean}>(url,
       { signal, params: { limit }, timeout: 10000 })).data
   });
@@ -325,7 +333,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
         const data = new FormData();
         data.append('lastId', String(previous));
         data.append('text', i === 0 ? draft : '');
-        data.append('photo', photo.file, 'photo');
+        data.append('photo', await prepareWhatsAppPhoto(photo.file), 'photo');
         const response = await api.postForm<{entryId: number}>(url + '/reply/photo', data, { timeout: 60000 });
         setConfirmed(i + 1);
         setPhotos(current => current.filter(item => item.src !== photo.src));
@@ -439,7 +447,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
         attach(files);
       }}/>
       <button className="wa-attach" type="button" disabled={!last || send.isPending || !!picker || photos.length >= maxPhotos}
-        title="Jusqu’à 5 photos JPEG, PNG ou WebP · 8 Mo chacune" aria-label="Joindre des photos"
+        title="Jusqu’à 5 photos JPEG, PNG ou WebP · 8 Mo chacune · Compression automatique" aria-label="Joindre des photos"
         onClick={() => fileInput.current?.click()}><ImagePlus size={16}/>{attached ? photos.length + '/5' : 'Photos'}</button>
       <button type="button" className="wa-quick-trigger" aria-expanded={!!picker} disabled={!last || send.isPending}
         onClick={() => setPicker(picker ? undefined : last)}><Zap size={15}/> Réponses rapides</button>

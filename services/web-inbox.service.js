@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import QRCode from 'qrcode';
 import web from 'whatsapp-web.js';
 import { InboxAuth, InboxStore } from './web-inbox-store.js';
+import { InboxUpdates } from './inbox-updates.js';
 
 export const privateChat = /^\d{5,22}@(c\.us|lid)$/;
 const media = {
@@ -74,10 +75,10 @@ export function parseEvent(msg) {
 
 // Une seule instance. L'écho WhatsApp et la réponse de sendMessage
 // peuvent arriver dans n'importe quel ordre. Ne pas rouvrir un fil sur un doublon.
-export function saveEvent(db, account, event, agent) {
+export async function saveEvent(db, account, event, agent, onChange) {
   const { chat, name, entry } = event;
   const attribution = agent ? { agentId: agent.id, agentName: [agent.prenom, agent.nom].join(' ') } : {};
-  return db.$transaction(async tx => {
+  const result = await db.$transaction(async tx => {
     const where = { account_chat: { account, chat } };
     let thread = await tx.webInboxThread.findUnique({ where });
     if (!thread && entry.outgoing) return;
@@ -87,12 +88,15 @@ export function saveEvent(db, account, event, agent) {
     const previous = await tx.webInboxEntry.findUnique({ where: key });
     if (previous) {
       if (agent) await tx.webInboxEntry.update({ where: key, data: attribution });
-      return previous.id;
+      return { id: previous.id, threadId, changed: Boolean(agent) };
     }
     const saved = await tx.webInboxEntry.create({ data: { threadId, ...entry, ...attribution }, select: { id: true } });
     await tx.webInboxThread.update({ where, data: { name, waiting: !entry.outgoing } });
-    return saved.id;
+    return { id: saved.id, threadId, changed: true };
   });
+  // Prévenir les écrans seulement après validation de la transaction.
+  if (result?.changed) onChange?.(result.threadId);
+  return result?.id;
 }
 
 // whatsapp-web.js 1.34.8 réinjecte la page après LOGOUT même si le client
@@ -140,6 +144,21 @@ function createClient(store) {
 }
 
 export class WebInbox {
+  updates = new InboxUpdates();
+
+  get state() { return this.connectionState; }
+  set state(value) {
+    if (this.connectionState === value) return;
+    this.connectionState = value;
+    this.updates.reset();
+  }
+
+  record(account, event, agent) {
+    return saveEvent(this.db, account, event, agent, threadId => {
+      if (this.account === account && this.state === 'ready') this.updates.changed({ threadId });
+    });
+  }
+
   constructor(db, factory = createClient) {
     this.db = db;
     this.factory = factory;
@@ -223,10 +242,18 @@ export class WebInbox {
       const event = parseEvent(msg);
       if (!event || event.chat === this.account) return;
       const account = this.account;
-      this.run(event.chat, () => saveEvent(this.db, account, event))
-        .catch(() => { if (current()) this.warning = true; });
+      this.run(event.chat, () => this.record(account, event))
+        .catch(() => {
+          if (!current() || this.warning) return;
+          this.warning = true;
+          this.updates.reset();
+        });
     });
-    client.on('inbox_backup_error', () => { if (current()) this.backupError = true; });
+    client.on('inbox_backup_error', () => {
+      if (!current() || this.backupError) return;
+      this.backupError = true;
+      this.updates.reset();
+    });
     client.on('auth_failure', fail);
     client.on('inbox_navigation_error', fail);
     client.on('disconnected', reason => { if (current()) void this.stop(false, 'offline', reason === 'LOGOUT'); });
@@ -327,7 +354,7 @@ export class WebInbox {
         fromMe: true, to: thread.chat, id: sent.id, type: photo ? 'image' : 'chat',
         hasMedia: Boolean(photo), body: text, timestamp: sent.timestamp
       });
-      const entryId = await saveEvent(this.db, account, event, user);
+      const entryId = await this.record(account, event, user);
       if (!entryId) throw new Error('unconfirmed');
       return { code: 200, entryId };
     });

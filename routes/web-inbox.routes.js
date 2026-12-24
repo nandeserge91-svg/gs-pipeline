@@ -37,6 +37,10 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
 
   router.use('/templates', templateRoutes(box));
   router.get('/status', (req, res) => res.json(box.status(req.user.role === 'ADMIN')));
+  router.get('/changes', (req, res) => {
+    const since = typeof req.query.since === 'string' ? req.query.since.slice(0, 80) : '';
+    box.updates.watch(res, since, req.user.id);
+  });
   router.get('/unread', async (req, res) => {
     const account = box.account;
     const result = { total: 0, byThread: {} };
@@ -135,13 +139,14 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       return res.sendStatus(400);
     }
     try {
-      await box.db.$executeRaw`
+      const marked = await box.db.$executeRaw`
         INSERT INTO web_inbox_seen ("entryId", "userId")
         SELECT e.id, ${req.user.id}::int FROM web_inbox_entries e
         JOIN web_inbox_threads t ON t.id = e."threadId"
         WHERE t.account = ${req.account} AND t.id = ${threadId}
           AND NOT e.outgoing AND e.id IN (${Prisma.join(ids)})
         ON CONFLICT DO NOTHING`;
+      if (marked && box.account === req.account) box.updates.changed({ userId: req.user.id });
       res.sendStatus(204);
     } catch { res.status(500).json({ error: 'Lecture non enregistrée.' }); }
   });
