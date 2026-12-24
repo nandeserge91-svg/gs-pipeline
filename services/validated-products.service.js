@@ -1,3 +1,5 @@
+import { orderLines } from '../utils/order-articles.js';
+
 const names = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
 const label = value => value?.normalize('NFC').trim().replace(/\s+/gu, ' ') || '';
 const key = value => label(value).toLocaleLowerCase('fr');
@@ -11,26 +13,31 @@ export function validatedOrdersPayload(orders, role) {
   const products = new Map();
   let units = 0;
   for (const order of orders) {
-    const name = label(order.produitNom) || 'Produit non renseigné';
-    const id = order.productId ?? key(name);
-    if (!products.has(id)) {
-      products.set(id, { name, productId: order.productId ?? null, orders: 0, units: 0, choices: new Map() });
+    const seen = new Set();
+    for (const line of orderLines(order)) {
+      const name = label(line.produitNom) || 'Produit non renseigné';
+      const id = line.productId ?? key(name);
+      if (!products.has(id)) {
+        products.set(id, { name, productId: line.productId ?? null, orders: 0, units: 0, choices: new Map() });
+      }
+      const product = products.get(id);
+      const model = label(line.codeModele);
+      const color = label(line.couleur);
+      const size = label(line.taille);
+      const choiceKey = JSON.stringify([model, color, size].map(key));
+      if (!product.choices.has(choiceKey)) {
+        const detail = [model && 'Modèle ' + model, color, size && 'Taille ' + size].filter(Boolean).join(' · ');
+        product.choices.set(choiceKey, { name: detail, units: 0, orders: 0 });
+      }
+      const choice = product.choices.get(choiceKey);
+      if (!seen.has(choice)) choice.orders++;
+      seen.add(choice);
+      choice.units += line.quantite;
+      if (!seen.has(product)) product.orders++;
+      seen.add(product);
+      product.units += line.quantite;
+      units += line.quantite;
     }
-    const product = products.get(id);
-    const model = label(order.codeModele);
-    const color = label(order.couleur);
-    const size = label(order.taille);
-    const choiceKey = JSON.stringify([model, color, size].map(key));
-    if (!product.choices.has(choiceKey)) {
-      const detail = [model && 'Modèle ' + model, color, size && 'Taille ' + size].filter(Boolean).join(' · ');
-      product.choices.set(choiceKey, { name: detail, units: 0, orders: 0 });
-    }
-    const choice = product.choices.get(choiceKey);
-    choice.orders++;
-    choice.units += order.quantite;
-    product.orders++;
-    product.units += order.quantite;
-    units += order.quantite;
   }
 
   const items = Array.from(products.values(), ({ choices, ...product }) => {

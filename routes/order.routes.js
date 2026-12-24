@@ -1,4 +1,6 @@
 import express from 'express';
+import { moveOrderStock } from '../services/order-stock.service.js';
+import { manualArticles } from '../utils/order-articles.js';
 
 import { body, validationResult } from 'express-validator';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
@@ -357,9 +359,9 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
   body('clientNom').notEmpty().withMessage('Nom du client requis'),
   body('clientTelephone').notEmpty().withMessage('Téléphone requis'),
   body('clientVille').notEmpty().withMessage('Ville requise'),
-  body('produitNom').notEmpty().withMessage('Nom du produit requis'),
-  body('quantite').isInt({ min: 1 }).withMessage('Quantité invalide'),
-  body('montant').isFloat({ min: 0 }).withMessage('Montant invalide')
+  body('produitNom').if((_, { req }) => req.body.articles === undefined).notEmpty().withMessage('Nom du produit requis'),
+  body('quantite').if((_, { req }) => req.body.articles === undefined).isInt({ min: 1 }).withMessage('Quantité invalide'),
+  body('montant').if((_, { req }) => req.body.articles === undefined).isFloat({ min: 0 }).withMessage('Montant invalide')
 ], async (req, res) => {
   try {
     const errors = validationResult(req);
@@ -371,13 +373,22 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
     const cleanedPhone = cleanPhoneNumber(req.body.clientTelephone);
     console.log(`📞 Numéro nettoyé: ${req.body.clientTelephone} → ${cleanedPhone}`);
 
-    // Déterminer le statut initial (A_APPELER par défaut pour les commandes manuelles)
-    const initialStatus = req.body.status || 'A_APPELER';
-
-    // Les anciens clients sans fiche produit peuvent toujours transmettre un libellé libre.
-    const product = req.body.productId != null || req.body.sourcePage === 'CREATION_MANUELLE'
-      ? await manualProduct(prisma, req.body.productId, req.body)
-      : { productId: null, produitNom: req.body.produitNom, ...orderOptions(null, req.body) };
+    const hasLines = req.body.articles !== undefined;
+    const initialStatus = hasLines ? 'A_APPELER' : req.body.status || 'A_APPELER';
+    let product;
+    if (hasLines) {
+      product = await manualArticles(prisma, req.body.articles);
+      if (req.body.montant != null && product.montant !== req.body.montant) {
+        throw new ProductOptionError('Le tarif a changé. Vérifiez le nouveau total avant de confirmer.');
+      }
+    } else {
+      // Les clients historiques peuvent encore transmettre un libellé libre.
+      product = req.body.productId != null || req.body.sourcePage === 'CREATION_MANUELLE'
+        ? await manualProduct(prisma, req.body.productId, req.body)
+        : { productId: null, produitNom: req.body.produitNom, ...orderOptions(null, req.body) };
+      product.quantite = req.body.quantite;
+      product.montant = req.body.montant;
+    }
     const orderData = {
       clientNom: req.body.clientNom,
       clientTelephone: cleanedPhone,
@@ -386,26 +397,17 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
       clientAdresse: req.body.clientAdresse,
       ...product,
       produitPage: req.body.produitPage,
-      quantite: req.body.quantite,
-      montant: req.body.montant,
       sourceCampagne: req.body.sourceCampagne,
-      sourcePage: req.body.sourcePage,
-      status: initialStatus
-    };
-
-    const order = await prisma.order.create({
-      data: orderData
-    });
-
-    // Créer l'historique initial
-    await prisma.statusHistory.create({
-      data: {
-        orderId: order.id,
+      sourcePage: hasLines ? 'CREATION_MANUELLE' : req.body.sourcePage,
+      status: initialStatus,
+      statusHistory: { create: {
         newStatus: initialStatus,
         changedBy: req.user.id,
         comment: 'Commande créée manuellement'
-      }
-    });
+      } }
+    };
+
+    const order = await prisma.order.create({ data: orderData });
 
     // 📱 Envoi SMS de confirmation (non bloquant)
     const smsEnabled = process.env.SMS_ENABLED === 'true';
@@ -553,83 +555,12 @@ router.put('/:id/status', async (req, res) => {
         await cancelPendingMarketingReminders(tx, order.id);
       }
 
-      // RÈGLE MÉTIER 1 : Décrémenter le stock uniquement si la commande passe à LIVRÉE
-      console.log('🔍 Vérification stock - Statut:', status, '| Ancien statut:', order.status, '| ProductID:', order.productId);
-      
-      if (status === 'LIVREE' && order.status !== 'LIVREE' && order.productId) {
-        console.log('✅ Conditions remplies pour décrémenter le stock');
-        
-        const product = await tx.product.findUnique({
-          where: { id: order.productId }
-        });
-
-        if (product) {
-          const stockAvant = product.stockActuel;
-          const stockApres = stockAvant - order.quantite;
-          
-          console.log(`📦 STOCK UPDATE: ${product.nom} | Avant: ${stockAvant} | Après: ${stockApres} | Quantité: -${order.quantite}`);
-
-          // Mettre à jour le stock du produit
-          await tx.product.update({
-            where: { id: order.productId },
-            data: { stockActuel: stockApres }
-          });
-
-          // Créer le mouvement de stock
-          await tx.stockMovement.create({
-            data: {
-              productId: order.productId,
-              type: 'LIVRAISON',
-              quantite: -order.quantite,
-              stockAvant,
-              stockApres,
-              orderId: order.id,
-              effectuePar: user.id,
-              motif: `Livraison commande ${order.orderReference} - ${order.clientNom}`
-            }
-          });
-          
-          console.log('✅ Stock mis à jour et mouvement créé');
-        } else {
-          console.log('❌ Produit non trouvé avec ID:', order.productId);
-        }
-      } else {
-        if (status !== 'LIVREE') console.log('⚠️ Statut n\'est pas LIVREE');
-        if (order.status === 'LIVREE') console.log('⚠️ Commande déjà LIVREE');
-        if (!order.productId) console.log('❌ PROBLÈME: Commande sans productId - Stock ne sera pas mis à jour');
-      }
-
-      // RÈGLE MÉTIER 2 : Réincrémenter le stock si la commande était LIVRÉE et change vers un autre statut
-      // (Le livreur corrige son erreur : la livraison n'a pas été effectuée)
-      if (order.status === 'LIVREE' && status !== 'LIVREE' && order.productId) {
-        const product = await tx.product.findUnique({
-          where: { id: order.productId }
-        });
-
-        if (product) {
-          const stockAvant = product.stockActuel;
-          const stockApres = stockAvant + order.quantite; // RÉINCRÉMENTER
-
-          // Mettre à jour le stock du produit
-          await tx.product.update({
-            where: { id: order.productId },
-            data: { stockActuel: stockApres }
-          });
-
-          // Créer le mouvement de stock (RETOUR)
-          await tx.stockMovement.create({
-            data: {
-              productId: order.productId,
-              type: 'RETOUR',
-              quantite: order.quantite, // Positif car on rajoute
-              stockAvant,
-              stockApres,
-              orderId: order.id,
-              effectuePar: user.id,
-              motif: `Correction statut ${order.orderReference} - ${order.status} → ${status} - ${order.clientNom}`
-            }
-          });
-        }
+      if (status === 'LIVREE' && order.status !== 'LIVREE') {
+        await moveOrderStock(tx, updated, user.id, 'LIVRAISON',
+          `Livraison commande ${order.orderReference} - ${order.clientNom}`);
+      } else if (order.status === 'LIVREE' && status !== 'LIVREE') {
+        await moveOrderStock(tx, updated, user.id, 'RETOUR',
+          `Correction statut ${order.orderReference} - ${order.status} → ${status} - ${order.clientNom}`);
       }
 
       if (newLocalDelivery && ['LIVREUR', 'ADMIN', 'GESTIONNAIRE'].includes(user.role)) {
@@ -1070,6 +1001,25 @@ router.put('/:id/quantite', authorize('ADMIN', 'GESTIONNAIRE'), [
       });
     }
 
+    if (order.articles?.length) {
+      const quantities = req.body.quantites;
+      if (order.deliveryType !== 'LOCAL' || !Array.isArray(quantities) || quantities.length !== order.articles.length) {
+        return res.status(400).json({ error: 'Indiquez la quantité de chaque article avant attribution.' });
+      }
+      const data = await manualArticles(prisma, order.articles.map((line, i) => ({ ...line, quantite: quantities[i] })));
+      const updated = await prisma.order.update({
+        where: { id: order.id, updatedAt: order.updatedAt },
+        data: {
+          ...data,
+          statusHistory: { create: {
+            oldStatus: order.status, newStatus: order.status, changedBy: req.user.id,
+            comment: 'Quantités par article · ' + data.produitNom + ' · ' + data.montant + ' FCFA'
+          } }
+        }
+      });
+      return res.json({ order: updated, message: 'Quantités modifiées.' });
+    }
+
     // Nouveau montant : la fiche produit fait foi (prix pour 1 / 2 / 3, remise Retargeting comprise),
     // y compris pour une commande de tunnel arrivée avec son propre prix (règle du client, 14/12/2026).
     // Sans produit lié : au prorata de l'ancien montant, comme avant.
@@ -1183,6 +1133,8 @@ router.put('/:id/quantite', authorize('ADMIN', 'GESTIONNAIRE'), [
       message: `Quantité modifiée avec succès: ${order.quantite} → ${quantite}` 
     });
   } catch (error) {
+    if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
+    if (error.code === 'P2025') return res.status(409).json({ error: 'Commande modifiée entre-temps. Actualisez la liste.' });
     console.error('Erreur modification quantité:', error);
     res.status(500).json({ error: 'Erreur lors de la modification de la quantité.' });
   }
@@ -1263,12 +1215,21 @@ router.put('/:id', authorize('ADMIN', 'GESTIONNAIRE'), async (req, res) => {
     delete updateData.attribution;
     delete updateData.deliveredAt;
 
-    if (['productId', 'codeModele', 'couleur', 'taille'].some(field => Object.hasOwn(updateData, field))) {
+    const protectedFields = ['productId', 'product', 'produitNom', 'codeModele', 'couleur', 'taille', 'quantite', 'montant'];
+    if (Object.hasOwn(updateData, 'articles')) {
+      return res.status(400).json({ error: 'Utilisez la modification des quantités par article.' });
+    }
+    if (protectedFields.some(field => Object.hasOwn(updateData, field))) {
       const current = await prisma.order.findUnique({ where: { id: parseInt(id) } });
       if (!current) return res.status(404).json({ error: 'Commande non trouvée.' });
-      const target = updateData.productId === undefined ? current.productId : updateData.productId;
-      const choices = Number(target) === current.productId ? { ...current, ...updateData } : updateData;
-      Object.assign(updateData, await manualProduct(prisma, target, choices));
+      if (current.articles?.length) {
+        return res.status(400).json({ error: 'Modifiez les quantités article par article.' });
+      }
+      if (['productId', 'codeModele', 'couleur', 'taille'].some(field => Object.hasOwn(updateData, field))) {
+        const target = updateData.productId === undefined ? current.productId : updateData.productId;
+        const choices = Number(target) === current.productId ? { ...current, ...updateData } : updateData;
+        Object.assign(updateData, await manualProduct(prisma, target, choices));
+      }
     }
 
     const order = await prisma.order.update({
@@ -1316,11 +1277,11 @@ router.post('/:id/expedition', authorize('APPELANT', 'ADMIN', 'GESTIONNAIRE'), [
     }
 
     // Vérifier que la commande a un produit lié
-    if (!order.productId) {
+    if (!order.articles?.length && !order.productId) {
       return res.status(400).json({ error: 'Cette commande n\'a pas de produit associé.' });
     }
 
-    if (!order.product) {
+    if (!order.articles?.length && !order.product) {
       return res.status(400).json({ error: 'Produit non trouvé pour cette commande.' });
     }
 
@@ -1332,40 +1293,8 @@ router.post('/:id/expedition', authorize('APPELANT', 'ADMIN', 'GESTIONNAIRE'), [
 
     // Transaction pour mettre à jour la commande ET réduire le stock immédiatement
     const result = await prisma.$transaction(async (tx) => {
-      // Récupérer le stock actuel dans la transaction pour éviter les problèmes de concurrence
-      const product = await tx.product.findUnique({
-        where: { id: order.productId }
-      });
-
-      if (!product) {
-        throw new Error('Produit introuvable');
-      }
-
-      // Pas de blocage si stock insuffisant - on autorise le stock négatif pour EXPEDITION
-      // Le stock sera renouvelé plus tard
-      
-      // Réduire le stock immédiatement (peut devenir négatif)
-      const stockAvant = product.stockActuel;
-      const stockApres = stockAvant - order.quantite;
-
-      await tx.product.update({
-        where: { id: order.productId },
-        data: { stockActuel: stockApres },
-      });
-
-      // Créer un mouvement de stock
-      await tx.stockMovement.create({
-        data: {
-          productId: order.productId,
-          type: 'RESERVATION',
-          quantite: -order.quantite,
-          stockAvant,
-          stockApres,
-          orderId: order.id,
-          effectuePar: req.user.id,
-          motif: `Réservation stock pour EXPÉDITION ${order.orderReference} - ${order.clientNom}`
-        }
-      });
+      await moveOrderStock(tx, order, req.user.id, 'RESERVATION',
+        `Réservation stock pour EXPÉDITION ${order.orderReference} - ${order.clientNom}`);
 
       // 🆕 CORRECTION STATS: Préparer les données de mise à jour
       const updateData = {
@@ -1486,36 +1415,9 @@ router.post('/:id/express', authorize('APPELANT', 'ADMIN', 'GESTIONNAIRE'), [
         data: updateData,
       });
 
-      // Déplacer le stock vers stock EXPRESS (réservé)
-      if (order.productId && order.product) {
-        const product = order.product;
-        const stockNormalAvant = product.stockActuel;
-        const stockExpressAvant = product.stockExpress || 0;
-        const stockNormalApres = stockNormalAvant - order.quantite;
-        const stockExpressApres = stockExpressAvant + order.quantite;
-
-        // Pas de blocage si stock insuffisant - on autorise le stock négatif pour EXPRESS
-        await tx.product.update({
-          where: { id: order.productId },
-          data: { 
-            stockActuel: stockNormalApres,
-            stockExpress: stockExpressApres,
-          },
-        });
-
-        // Créer mouvement de réservation EXPRESS
-        await tx.stockMovement.create({
-          data: {
-            productId: order.productId,
-            type: 'RESERVATION_EXPRESS',
-            quantite: order.quantite,
-            stockAvant: stockNormalAvant,
-            stockApres: stockNormalApres,
-            effectuePar: req.user.id,
-            motif: `Réservation EXPRESS - ${order.orderReference} - Acompte payé, en attente retrait agence ${agenceRetrait}`,
-          },
-        });
-      }
+      await moveOrderStock(tx, order, req.user.id, 'RESERVATION_EXPRESS',
+        `Réservation EXPRESS - ${order.orderReference} - Acompte payé, en attente retrait agence ${agenceRetrait}`,
+        { linkOrder: false });
 
       return updated;
     });
@@ -1784,29 +1686,9 @@ router.post('/:id/express/finaliser', authorize('ADMIN', 'GESTIONNAIRE', 'APPELA
         },
       });
 
-      // Réduire le stock EXPRESS (pas le stock normal, déjà déplacé lors de la création)
-      if (order.productId && order.product) {
-        const product = order.product;
-        const stockExpressAvant = product.stockExpress || 0;
-        const stockExpressApres = stockExpressAvant - order.quantite;
-
-        await tx.product.update({
-          where: { id: order.productId },
-          data: { stockExpress: stockExpressApres },
-        });
-
-        await tx.stockMovement.create({
-          data: {
-            productId: order.productId,
-            type: 'RETRAIT_EXPRESS',
-            quantite: -order.quantite,
-            stockAvant: stockExpressAvant,
-            stockApres: stockExpressApres,
-            effectuePar: req.user.id,
-            motif: `EXPRESS retiré par client - ${order.orderReference} - Agence: ${order.agenceRetrait}`,
-          },
-        });
-      }
+      await moveOrderStock(tx, order, req.user.id, 'RETRAIT_EXPRESS',
+        `EXPRESS retiré par client - ${order.orderReference} - Agence: ${order.agenceRetrait}`,
+        { field: 'stockExpress', linkOrder: false });
 
       await cancelPendingExpressReminders(tx, order.id);
 
@@ -1949,7 +1831,7 @@ router.delete('/:id', authorize('ADMIN'), async (req, res) => {
     // Transaction pour gérer la suppression et la restauration du stock
     await prisma.$transaction(async (tx) => {
       // Restaurer le stock si nécessaire selon le type et statut
-      if (order.productId && order.product) {
+      if (order.articles?.length || (order.productId && order.product)) {
         let needsStockRestoration = false;
         let stockField = 'stockActuel';
 
@@ -1972,27 +1854,9 @@ router.delete('/:id', authorize('ADMIN'), async (req, res) => {
         }
 
         if (needsStockRestoration) {
-          const currentStock = order.product[stockField];
-          const newStock = currentStock + order.quantite;
-
-          // Restaurer le stock
-          await tx.product.update({
-            where: { id: order.productId },
-            data: { [stockField]: newStock }
-          });
-
-          // Créer un mouvement de stock pour la restauration
-          await tx.stockMovement.create({
-            data: {
-              productId: order.productId,
-              type: 'CORRECTION',
-              quantite: order.quantite,
-              stockAvant: currentStock,
-              stockApres: newStock,
-              effectuePar: req.user.id,
-              motif: `Restauration ${stockField} suite à suppression de la commande ${order.orderReference} (${order.deliveryType || 'LOCALE'})`
-            }
-          });
+          await moveOrderStock(tx, order, req.user.id, 'CORRECTION',
+            `Restauration ${stockField} suite à suppression de la commande ${order.orderReference} (${order.deliveryType || 'LOCALE'})`,
+            { field: stockField, linkOrder: false });
         }
       }
 

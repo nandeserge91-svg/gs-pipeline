@@ -1,4 +1,5 @@
 import express from 'express';
+import { moveOrderStock } from '../services/order-stock.service.js';
 
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 
@@ -211,32 +212,9 @@ router.post('/:id/confirmer-retrait', authenticate, authorize('ADMIN', 'GESTIONN
         }
       });
 
-      // 2. Diminuer le stock EXPRESS (réservé) si un produit est associé
-      if (order.productId && order.product) {
-        const stockAvant = order.product.stockExpress || 0;
-        const stockApres = Math.max(0, stockAvant - order.quantite);
-
-        await tx.product.update({
-          where: { id: order.productId },
-          data: {
-            stockExpress: stockApres
-          }
-        });
-
-        // 3. Créer le mouvement de stock
-        await tx.stockMovement.create({
-          data: {
-            productId: order.productId,
-            quantite: order.quantite,
-            type: 'RETRAIT_EXPRESS',
-            stockAvant: stockAvant,
-            stockApres: stockApres,
-            effectuePar: req.user.id,
-            motif: `Retrait EXPRESS par client - Commande ${order.orderReference}`,
-            orderId: order.id
-          }
-        });
-      }
+      await moveOrderStock(tx, order, req.user.id, 'RETRAIT_EXPRESS',
+        `Retrait EXPRESS par client - Commande ${order.orderReference}`,
+        { field: 'stockExpress', minimumZero: true });
 
       await cancelPendingExpressReminders(tx, order.id);
 

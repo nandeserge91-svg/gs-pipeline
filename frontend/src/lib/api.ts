@@ -3,7 +3,8 @@ import type {
   AuthResponse,
   LoginCredentials,
   User,
-  Order
+  Order,
+  OrderArticle
 } from '@/types';
 
 const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
@@ -65,7 +66,7 @@ export const ordersApi = {
     return data;
   },
 
-  create: async (orderData: Partial<Order>) => {
+  create: async (orderData: Omit<Partial<Order>, 'articles'> & { articles?: OrderArticle[] }) => {
     const { data } = await api.post('/orders', orderData);
     return data;
   },
@@ -85,8 +86,8 @@ export const ordersApi = {
     return data;
   },
 
-  updateQuantite: async (id: number, quantite: number) => {
-    const { data } = await api.put(`/orders/${id}/quantite`, { quantite });
+  updateQuantite: async (id: number, quantite: number, quantites?: number[]) => {
+    const { data } = await api.put(`/orders/${id}/quantite`, { quantite, quantites });
     return data;
   },
   updateAdresse: async (id: number, clientVille: string, clientCommune?: string, clientAdresse?: string) => {

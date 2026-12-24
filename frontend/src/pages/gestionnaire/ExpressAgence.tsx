@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productWithQuantity } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { 
@@ -528,7 +528,7 @@ export default function ExpressAgence() {
                   <div className="space-y-1 mt-3">
                     <div className="flex items-center gap-2 text-sm">
                       <Package size={14} className="text-gray-400" />
-                      <span className="text-gray-700">{productLabel(order, order.product?.nom || order.produitNom)} (x{order.quantite})</span>
+                      <span className="text-gray-700">{productWithQuantity(order, order.product?.nom || order.produitNom)}</span>
                     </div>
                     <div className="flex items-center gap-2 text-sm">
                       <MapPin size={14} className="text-gray-400" />

@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productWithQuantity } from '@/utils/productOptions';
 import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -13,6 +13,7 @@ import './CallQueue.css';
 import ExpeditionModal from '@/components/modals/ExpeditionModal';
 import ExpressModal from '@/components/modals/ExpressModal';
 import CreateOrderModal from '@/components/modals/CreateOrderModal';
+import { ArticleQuantities } from '@/components/ArticleQuantities';
 import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
 import { useAuthStore } from '@/store/authStore';
 
@@ -66,6 +67,10 @@ export default function Orders() {
   const [rdvNote, setRdvNote] = useState('');
   const [showQuantiteModal, setShowQuantiteModal] = useState(false);
   const [newQuantite, setNewQuantite] = useState(1);
+  const [quantities, setQuantities] = useState<number[]>([]);
+  const unchanged = selectedOrder?.articles?.length
+    ? quantities.some(n => n < 1 || !Number.isInteger(n)) || quantities.every((n, i) => n === selectedOrder.articles?.[i].quantite)
+    : newQuantite === selectedOrder?.quantite;
   const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1); // 🆕 Pagination
@@ -151,7 +156,7 @@ export default function Orders() {
 
   const updateQuantiteMutation = useMutation({
     mutationFn: ({ orderId, quantite }: { orderId: number; quantite: number }) => 
-      ordersApi.updateQuantite(orderId, quantite),
+      ordersApi.updateQuantite(orderId, quantite, quantities.length ? quantities : undefined),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['appelant-orders'] });
       setShowQuantiteModal(false);
@@ -219,6 +224,7 @@ export default function Orders() {
   const handleEditQuantite = (order: Order) => {
     setSelectedOrder(order);
     setNewQuantite(order.quantite);
+    setQuantities(order.articles?.map(line => line.quantite) || []);
     setShowQuantiteModal(true);
   };
 
@@ -230,7 +236,7 @@ export default function Orders() {
     }
     updateQuantiteMutation.mutate({
       orderId: selectedOrder.id,
-      quantite: newQuantite,
+      quantite: quantities.length ? quantities.reduce((sum, n) => sum + n, 0) : newQuantite,
     });
   };
 
@@ -471,7 +477,7 @@ export default function Orders() {
             <h3>{selectedOrder.clientNom}</h3>
             <p>{[selectedOrder.clientVille, selectedOrder.clientAdresse].filter(Boolean).join(' · ')}</p>
             <a href={'tel:' + selectedOrder.clientTelephone}>{selectedOrder.clientTelephone}</a>
-            <div><span>{productLabel(selectedOrder)} × {selectedOrder.quantite}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
+            <div><span>{productWithQuantity(selectedOrder)}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
             {selectedOrder.noteGestionnaire && <p className="call-note"><StickyNote size={15} />{selectedOrder.noteGestionnaire}</p>}
           </div>
           <label className="call-field">Note facultative
@@ -542,16 +548,18 @@ export default function Orders() {
           <div className="call-overview">
             <h3>{selectedOrder.clientNom}</h3>
             <p>{selectedOrder.orderReference}</p>
-            <div><span>{productLabel(selectedOrder)} × {selectedOrder.quantite}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
+            <div><span>{productWithQuantity(selectedOrder)}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
           </div>
+          {selectedOrder.articles?.length ? <ArticleQuantities order={selectedOrder} quantities={quantities} onChange={setQuantities}/> : <>
           <label className="call-field">Nouvelle quantité
             <input type="number" min="1" value={newQuantite} required
               onChange={e => setNewQuantite(parseInt(e.target.value) || 1)} className="input" />
           </label>
           <ApercuMontantQuantite order={selectedOrder} quantite={newQuantite} />
+          </>}
           <div className="call-modal-actions">
             <button type="button" onClick={closeQuantity} className="btn btn-secondary" disabled={updateQuantiteMutation.isPending}>Annuler</button>
-            <button onClick={handleUpdateQuantite} disabled={newQuantite === selectedOrder.quantite || updateQuantiteMutation.isPending}
+            <button onClick={handleUpdateQuantite} disabled={unchanged || updateQuantiteMutation.isPending}
               className="btn btn-primary">{updateQuantiteMutation.isPending ? 'Modification…' : 'Confirmer'}</button>
           </div>
         </CallDialog>

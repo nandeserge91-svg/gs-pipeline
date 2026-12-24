@@ -1,4 +1,5 @@
 import express from 'express';
+import { orderProducts } from '../utils/order-articles.js';
 
 import { body, validationResult } from 'express-validator';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
@@ -57,6 +58,7 @@ router.get('/tournees', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STOCK')
             clientNom: true,
             clientVille: true,
             produitNom: true,
+            articles: true,
             couleur: true, codeModele: true, taille: true,
             productId: true,
             quantite: true,
@@ -241,6 +243,7 @@ router.get('/tournees/:id', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STO
             clientCommune: true,
             clientAdresse: true,
             produitNom: true,
+            articles: true,
             couleur: true, codeModele: true, taille: true,
             productId: true,
             quantite: true,
@@ -282,7 +285,9 @@ router.get('/tournees/:id', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE_STO
 
     // Calculer les produits par tournée
     const produitsSummary = {};
-    ordresTournee.forEach(order => {
+    ordresTournee.flatMap(order => orderProducts(order).map(line => ({
+      ...line, status: order.status
+    }))).forEach(order => {
       const key = order.productId || order.produitNom;
       if (!produitsSummary[key]) {
         produitsSummary[key] = {

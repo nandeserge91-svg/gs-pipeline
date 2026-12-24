@@ -91,6 +91,9 @@ model Order {
   couleur         String?
   codeModele      String?
   taille          String?
+  // Détail des commandes manuelles à plusieurs lignes. Les commandes simples
+  // gardent leurs champs historiques et leur relation directe avec Product.
+  articles        Json?
   quantite        Int         @default(1)
   montant         Float
   

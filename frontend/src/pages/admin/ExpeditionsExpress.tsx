@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productLabel, productWithQuantity } from '@/utils/productOptions';
 import { useState, useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Truck, Zap, Package, CheckCircle, Phone, MapPin, DollarSign, Calendar, Users, Search, Filter, X } from 'lucide-react';
@@ -626,7 +626,7 @@ export default function ExpeditionsExpress() {
                             )}
                           </td>
                           <td className="py-3 px-4 text-sm">{order.clientVille}</td>
-                          <td className="py-3 px-4 text-sm">{productLabel(order)} (x{order.quantite})</td>
+                          <td className="py-3 px-4 text-sm">{productWithQuantity(order)}</td>
                           <td className="py-3 px-4 text-sm">
                             <div className="flex items-center gap-1">
                               <Calendar size={14} className="text-gray-400" />
@@ -760,7 +760,7 @@ export default function ExpeditionsExpress() {
                             <span className="text-xs text-gray-400 italic">Non assigné</span>
                           )}
                         </td>
-                        <td className="py-3 px-4 text-sm">{productLabel(order)} (x{order.quantite})</td>
+                        <td className="py-3 px-4 text-sm">{productWithQuantity(order)}</td>
                         <td className="py-3 px-4 text-sm">
                           <div className="flex items-center gap-1">
                             <Calendar size={14} className="text-gray-400" />
@@ -885,7 +885,7 @@ export default function ExpeditionsExpress() {
                           <strong>Agence :</strong> {order.agenceRetrait}
                         </p>
                         <p className="text-sm mb-1">
-                          <strong>Produit :</strong> {productLabel(order)} (x{order.quantite})
+                          <strong>Produit :</strong> {productWithQuantity(order)}
                         </p>
                         <p className="text-sm mb-1">
                           <strong>Référence :</strong> {order.orderReference}
@@ -1029,7 +1029,7 @@ export default function ExpeditionsExpress() {
                 <strong>Ville :</strong> {selectedOrder.clientVille}
               </p>
               <p className="text-sm text-blue-800">
-                <strong>Produit :</strong> {productLabel(selectedOrder)} (x{selectedOrder.quantite})
+                <strong>Produit :</strong> {productWithQuantity(selectedOrder)}
               </p>
             </div>
 

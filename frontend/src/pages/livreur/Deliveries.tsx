@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productWithQuantity } from '@/utils/productOptions';
 import { useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MapPin, Phone, Navigation, Edit2 } from 'lucide-react';
@@ -186,7 +186,7 @@ export default function Deliveries() {
                         </a>
                       </div>
                       <div className="text-sm text-gray-600 pt-2 border-t">
-                        <strong>Produit:</strong> {productLabel(order)} (x{order.quantite})
+                        <strong>Produit:</strong> {productWithQuantity(order)}
                       </div>
                       {order.noteAppelant && (
                         <div className="text-xs bg-blue-50 border border-blue-200 rounded p-2 mt-2">
@@ -245,7 +245,7 @@ export default function Deliveries() {
                       <div className="flex-1">
                         <p className="font-medium text-gray-900">{order.clientNom}</p>
                         <p className="text-sm text-gray-600">{order.clientVille} • {order.clientTelephone}</p>
-                        <p className="text-xs text-gray-500 mt-1">{productLabel(order)} (x{order.quantite})</p>
+                        <p className="text-xs text-gray-500 mt-1">{productWithQuantity(order)}</p>
                       </div>
                       <div className="flex items-center gap-3">
                         <div className="text-right">
@@ -341,7 +341,7 @@ export default function Deliveries() {
               </a>
               <div className="mt-3 pt-3 border-t">
                 <p className="text-sm">
-                  <strong>Produit:</strong> {productLabel(selectedOrder)} (x{selectedOrder.quantite})
+                  <strong>Produit:</strong> {productWithQuantity(selectedOrder)}
                 </p>
                 <p className="text-xl font-bold text-gray-900 mt-2">
                   {formatCurrency(selectedOrder.montant)}

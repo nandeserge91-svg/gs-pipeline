@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { deliveryApi, usersApi, ordersApi } from '@/lib/api';
 import { invalidateTournees } from '@/lib/tourneeQueries';
 import { formatCurrency, formatDateTime } from '@/utils/statusHelpers';
+import { ArticleQuantities } from '@/components/ArticleQuantities';
 import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
 import type { Order } from '@/types';
 import { useAuthStore } from '@/store/authStore';
@@ -18,6 +19,10 @@ export default function ValidatedOrders() {
   const [showAdresseModal, setShowAdresseModal] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [newQuantite, setNewQuantite] = useState(1);
+  const [quantities, setQuantities] = useState<number[]>([]);
+  const unchanged = selectedOrder?.articles?.length
+    ? quantities.some(n => n < 1 || !Number.isInteger(n)) || quantities.every((n, i) => n === selectedOrder.articles?.[i].quantite)
+    : newQuantite === selectedOrder?.quantite;
   const [newVille, setNewVille] = useState('');
   const [newCommune, setNewCommune] = useState('');
   const [newAdresse, setNewAdresse] = useState('');
@@ -57,7 +62,7 @@ export default function ValidatedOrders() {
 
   const updateQuantiteMutation = useMutation({
     mutationFn: ({ orderId, quantite }: { orderId: number; quantite: number }) => 
-      ordersApi.updateQuantite(orderId, quantite),
+      ordersApi.updateQuantite(orderId, quantite, quantities.length ? quantities : undefined),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['validated-orders'] });
       setShowQuantiteModal(false);
@@ -123,6 +128,7 @@ export default function ValidatedOrders() {
   const handleEditQuantite = (order: Order) => {
     setSelectedOrder(order);
     setNewQuantite(order.quantite);
+    setQuantities(order.articles?.map(line => line.quantite) || []);
     setShowQuantiteModal(true);
   };
 
@@ -134,7 +140,7 @@ export default function ValidatedOrders() {
     }
     updateQuantiteMutation.mutate({
       orderId: selectedOrder.id,
-      quantite: newQuantite,
+      quantite: quantities.length ? quantities.reduce((sum, n) => sum + n, 0) : newQuantite,
     });
   };
 
@@ -400,7 +406,7 @@ export default function ValidatedOrders() {
       {/* Modal de modification de quantité */}
       {showQuantiteModal && selectedOrder && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full">
+          <div className="max-h-[90dvh] overflow-y-auto bg-white rounded-lg p-6 max-w-md w-full">
             <h2 className="text-xl font-bold mb-4">📦 Modifier la quantité</h2>
             
             <div className="bg-gray-50 p-4 rounded-lg mb-4">
@@ -420,6 +426,7 @@ export default function ValidatedOrders() {
               <p className="font-semibold">{formatCurrency(selectedOrder.montant)}</p>
             </div>
 
+            {selectedOrder.articles?.length ? <ArticleQuantities order={selectedOrder} quantities={quantities} onChange={setQuantities}/> :
             <div className="mb-4">
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Nouvelle quantité <span className="text-red-500">*</span>
@@ -433,12 +440,12 @@ export default function ValidatedOrders() {
                 autoFocus
               />
               <ApercuMontantQuantite order={selectedOrder} quantite={newQuantite} />
-            </div>
+            </div>}
 
             <div className="flex gap-2 mt-6">
               <button
                 onClick={handleUpdateQuantite}
-                disabled={newQuantite === selectedOrder.quantite || updateQuantiteMutation.isPending}
+                disabled={unchanged || updateQuantiteMutation.isPending}
                 className="btn btn-primary flex-1"
               >
                 {updateQuantiteMutation.isPending ? 'Modification...' : '✓ Confirmer'}

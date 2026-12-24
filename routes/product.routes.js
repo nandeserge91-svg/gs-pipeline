@@ -359,9 +359,12 @@ router.delete('/:id', authorize('ADMIN'), async (req, res) => {
     }
 
     // Vérifier si le produit est lié à des commandes
-    if (product._count.orders > 0) {
+    const multi = await prisma.order.count({
+      where: { articles: { array_contains: [{ productId: product.id }] } }
+    });
+    if (product._count.orders + multi > 0) {
       return res.status(400).json({ 
-        error: `Impossible de supprimer ce produit. Il est lié à ${product._count.orders} commande(s).`,
+        error: `Impossible de supprimer ce produit. Il est lié à ${product._count.orders + multi} commande(s).`,
         hint: 'Vous pouvez désactiver le produit au lieu de le supprimer.'
       });
     }

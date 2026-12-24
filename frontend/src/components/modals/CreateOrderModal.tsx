@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { X, Package, User, Phone, MapPin, ShoppingCart } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { X, Package, User, Phone, MapPin, ShoppingCart, Plus, Trash2 } from 'lucide-react';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { ordersApi, productsApi } from '@/lib/api';
-import { calculatePriceByQuantity } from '@/utils/priceByQuantity';
+import { priceArticles, type DraftLine } from '@/utils/orderArticles';
+import { formatCurrency } from '@/utils/statusHelpers';
 import { OrderOptions } from '@/components/ProductOptions';
-import { options, productLabel, type Selection } from '@/utils/productOptions';
+import { productLabel } from '@/utils/productOptions';
 import type { Product } from '@/types';
 
 interface CreateOrderModalProps {
@@ -16,8 +17,6 @@ interface OrderFormData {
   clientNom: string;
   clientTelephone: string;
   clientVille: string;
-  productId: number | null;
-  quantite: number;
   sourcePage?: string;
 }
 
@@ -26,40 +25,44 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
     clientNom: '',
     clientTelephone: '',
     clientVille: '',
-    productId: null,
-    quantite: 1,
     sourcePage: 'CREATION_MANUELLE',
   });
 
   const queryClient = useQueryClient();
 
   // Récupérer la liste des produits
-  const { data: productsData } = useQuery({
-    queryKey: ['products'],
+  const { data: productsData, isLoading, isError, refetch } = useQuery({
+    queryKey: ['products', 'manual-order'],
     queryFn: () => productsApi.getAll({ actif: true }),
   });
 
   const products: Product[] = productsData?.products || [];
-  const product = products.find(item => item.id === formData.productId);
-  const [selection, setSelection] = useState<Selection>({});
-  const selected: Selection = {};
-  const missing: string[] = [];
-  for (const { list, field, label } of options) {
-    const values = product?.[list];
-    if (!values?.length) continue;
-    const value = selection[field];
-    if (value && values.includes(value)) selected[field] = value;
-    else missing.push(label.toLowerCase());
-  }
-  const montant = product ? calculatePriceByQuantity(product, formData.quantite) : 0;
+  const nextKey = useRef(1);
+  const [draft, setDraft] = useState<(DraftLine & { key: number })[]>([{ key: 0, productId: 0, quantite: 1 }]);
+  const { lines, total, units, grouped, complete } = priceArticles(products, draft);
+
+  const change = (key: number, fields: DraftLine) => {
+    setDraft(prev => prev.map(line => line.key === key ? { ...fields, key } : line));
+  };
+
+  const add = () => {
+    const key = nextKey.current++;
+    setDraft(prev => [...prev, { key, productId: 0, quantite: 1 }]);
+    requestAnimationFrame(() => {
+      const select = document.getElementById('create-order-product-' + key);
+      select?.focus({preventScroll: true});
+      select?.scrollIntoView({block: 'center'});
+    });
+  };
 
   const mutation = useMutation({
     mutationFn: () => ordersApi.create({
       ...formData,
-      ...selected,
-      produitNom: product?.nom,
-      montant,
-      status: 'A_APPELER', // Statut par défaut pour création manuelle
+      // Les anciennes versions de l’API savent encore créer une commande simple.
+      ...(lines.length === 1 && { ...lines[0].article, produitNom: lines[0].product?.nom }),
+      articles: lines.map(line => line.article),
+      montant: total,
+      status: 'A_APPELER',
     }),
     onSuccess: () => {
       toast.success('Commande créée avec succès');
@@ -92,23 +95,11 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       toast.error('Veuillez saisir la ville');
       return;
     }
-    if (!product) {
-      toast.error('Veuillez sélectionner un produit');
+    if (!complete) {
+      toast.error('Vérifiez le produit, la quantité et les choix de chaque article.');
       return;
     }
-    if (formData.quantite < 1) {
-      toast.error('La quantité doit être au moins 1');
-      return;
-    }
-    if (missing.length) {
-      toast.error('Choix à compléter · ' + missing.join(', '));
-      return;
-    }
-    if (montant <= 0) {
-      toast.error('Erreur de calcul du prix. Veuillez vérifier le produit sélectionné.');
-      return;
-    }
-
+    if (mutation.isPending) return;
     mutation.mutate();
   };
 
@@ -128,170 +119,164 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fermer"
+            aria-label="Fermer" disabled={mutation.isPending}
             className="ml-auto grid h-10 w-10 shrink-0 place-items-center rounded-xl hover:bg-white/20 focus-visible:outline-white disabled:opacity-50"
           >
             <X size={21} aria-hidden="true" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="min-h-0 space-y-5 overflow-y-auto overscroll-contain p-4 sm:p-6">
-          {/* Section Client */}
-          <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-            <h3 className="col-span-full flex items-center gap-2 text-base font-bold">
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#a6e9cb]">
-                <User size={17} aria-hidden="true" />
-              </span>
-              Informations client
-            </h3>
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
+          <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain p-4 sm:px-6">
+            {/* Section Client */}
+            <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+              <h3 className="col-span-full flex items-center gap-2 text-base font-bold">
+                <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#a6e9cb]">
+                  <User size={17} aria-hidden="true" />
+                </span>
+                Informations client
+              </h3>
 
-            {/* Nom du client */}
-            <div>
-              <label htmlFor="create-order-name" className="mb-1.5 block text-sm font-semibold">
-                Nom complet <span className="text-rose-700">*</span>
-              </label>
-              <input
-                id="create-order-name"
-                aria-required="true"
-                type="text"
-                value={formData.clientNom}
-                onChange={(e) => setFormData({ ...formData, clientNom: e.target.value })}
-                className="input"
-                placeholder="Ex: Kouassi Jean"
-              />
-            </div>
-
-            {/* Téléphone */}
-            <div>
-              <label htmlFor="create-order-phone" className="mb-1.5 block text-sm font-semibold">
-                Téléphone <span className="text-rose-700">*</span>
-              </label>
-              <div className="relative">
-                <Phone size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#596967]" />
+              {/* Nom du client */}
+              <div>
+                <label htmlFor="create-order-name" className="mb-1.5 block text-sm font-semibold">
+                  Nom complet <span className="text-rose-700">*</span>
+                </label>
                 <input
-                  id="create-order-phone"
+                  id="create-order-name"
                   aria-required="true"
-                  type="tel"
-                  value={formData.clientTelephone}
-                  onChange={(e) => setFormData({ ...formData, clientTelephone: e.target.value })}
-                  className="input pl-10"
-                  placeholder="Ex: 0712345678"
-                />
-              </div>
-            </div>
-
-            {/* Ville/Commune */}
-            <div className="col-span-full">
-              <label htmlFor="create-order-city" className="mb-1.5 block text-sm font-semibold">
-                Ville/Commune <span className="text-rose-700">*</span>
-              </label>
-              <div className="relative">
-                <MapPin size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#596967]" />
-                <input
-                  id="create-order-city"
-                  aria-required="true"
-                  aria-describedby="create-order-city-help"
                   type="text"
-                  value={formData.clientVille}
-                  onChange={(e) => setFormData({ ...formData, clientVille: e.target.value })}
-                  className="input pl-10"
-                  placeholder="Ex: Abidjan - Yopougon"
+                  value={formData.clientNom}
+                  onChange={(e) => setFormData({ ...formData, clientNom: e.target.value })}
+                  className="input"
+                  placeholder="Ex: Kouassi Jean"
                 />
               </div>
-              <p id="create-order-city-help" className="mt-1 text-xs text-[#596967]">Saisissez la ville et la commune (ex: Abidjan - Yopougon)</p>
-            </div>
-          </section>
 
-          {/* Section Produit */}
-          <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-            <h3 className="col-span-full flex items-center gap-2 text-base font-bold">
-              <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#d9d1ff]">
-                <ShoppingCart size={17} aria-hidden="true" />
-              </span>
-              Informations produit
-            </h3>
-
-            {/* Sélection du produit */}
-            <div className="min-w-0">
-              <label htmlFor="create-order-product" className="mb-1.5 block text-sm font-semibold">
-                Produit <span className="text-rose-700">*</span>
-              </label>
-              <select
-                id="create-order-product"
-                aria-required="true"
-                value={formData.productId || ''}
-                onChange={e => {
-                  setSelection({});
-                  setFormData(prev => ({ ...prev, productId: Number(e.target.value) || null }));
-                }}
-                className="input"
-              >
-                <option value="">Sélectionner un produit</option>
-                {products.map(product => (
-                  <option key={product.id} value={product.id}>
-                    {product.nom} - {product.code}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Quantité */}
-            <div>
-              <label htmlFor="create-order-quantity" className="mb-1.5 block text-sm font-semibold">
-                Quantité <span className="text-rose-700">*</span>
-              </label>
-              <input
-                id="create-order-quantity"
-                aria-required="true"
-                type="number"
-                min="1"
-                value={formData.quantite}
-                onChange={(e) => setFormData({ ...formData, quantite: parseInt(e.target.value) || 1 })}
-                className="input"
-              />
-            </div>
-
-            {product && <OrderOptions product={product} selection={selected} change={setSelection}/>}
-            {missing.length > 0 && <p role="status" className="col-span-full text-sm font-semibold text-amber-800">
-              Choix à compléter · {missing.join(', ')}
-            </p>}
-            {/* Prix calculé */}
-            {product && formData.quantite > 0 && montant > 0 && (
-              <div className="col-span-full rounded-2xl bg-[#e3f0ff] p-4" aria-live="polite">
-                {!!Object.keys(selected).length && <p className="mb-2 break-words font-semibold">
-                  {productLabel({...selected, produitNom: product.nom})}
-                </p>}
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                  <span className="text-sm font-semibold">Montant Total</span>
-                  <strong className="text-xl font-extrabold tabular-nums tracking-tight sm:text-2xl">
-                    {montant.toLocaleString()}
-                    <span className="ml-1 text-sm">FCFA</span>
-                  </strong>
+              {/* Téléphone */}
+              <div>
+                <label htmlFor="create-order-phone" className="mb-1.5 block text-sm font-semibold">
+                  Téléphone <span className="text-rose-700">*</span>
+                </label>
+                <div className="relative">
+                  <Phone size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#596967]" />
+                  <input
+                    id="create-order-phone"
+                    aria-required="true"
+                    type="tel"
+                    value={formData.clientTelephone}
+                    onChange={(e) => setFormData({ ...formData, clientTelephone: e.target.value })}
+                    className="input pl-10"
+                    placeholder="Ex: 0712345678"
+                  />
                 </div>
-                <p className="mt-1 text-xs text-[#374b60]">
-                  Prix calculé automatiquement pour <strong>{formData.quantite}</strong> unité(s)
-                </p>
               </div>
-            )}
-          </section>
 
-          {/* Actions */}
-          <div className="flex flex-col gap-2 border-t border-[#e0e8e6] pt-4 sm:flex-row sm:justify-end sm:gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="btn btn-secondary order-2 sm:order-1 sm:min-w-28"
-              disabled={mutation.isPending}
-            >
-              Annuler
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary order-1 sm:order-2"
-              disabled={mutation.isPending || missing.length > 0}
-            >
-              {mutation.isPending ? 'Création...' : 'Créer la commande'}
-            </button>
+              {/* Ville/Commune */}
+              <div className="col-span-full">
+                <label htmlFor="create-order-city" className="mb-1.5 block text-sm font-semibold">
+                  Ville/Commune <span className="text-rose-700">*</span>
+                </label>
+                <div className="relative">
+                  <MapPin size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#596967]" />
+                  <input
+                    id="create-order-city"
+                    aria-required="true"
+                    aria-describedby="create-order-city-help"
+                    type="text"
+                    value={formData.clientVille}
+                    onChange={(e) => setFormData({ ...formData, clientVille: e.target.value })}
+                    className="input pl-10"
+                    placeholder="Ex: Abidjan - Yopougon"
+                  />
+                </div>
+                <p id="create-order-city-help" className="mt-1 text-xs text-[#596967]">Saisissez la ville et la commune (ex: Abidjan - Yopougon)</p>
+              </div>
+            </section>
+
+            <section className="min-w-0 space-y-3" aria-label="Articles de la commande">
+              <h3 className="flex items-center gap-2 text-base font-bold">
+                <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#d9d1ff]">
+                  <ShoppingCart size={17} aria-hidden="true" />
+                </span>
+                Articles de la commande
+              </h3>
+              {isError ? <div role="alert" className="text-sm text-rose-700">
+                Catalogue indisponible. <button type="button" className="font-semibold underline" onClick={() => void refetch()}>Réessayer</button>
+              </div> : !isLoading && !products.length && <p className="text-sm">Aucun produit actif dans le catalogue.</p>}
+              {lines.map(({ article, product, missing, selection, amount, validQty }, index) => {
+                const { key } = draft[index];
+                const suffix = key ? '-' + key : '';
+                const label = 'Article ' + (index + 1);
+                return <div key={key} role="group" aria-label={label}
+                  className="grid min-w-0 grid-cols-[minmax(0,1fr)_5rem] gap-3 rounded-2xl border border-[#d7e3df] p-3 sm:grid-cols-[minmax(0,1fr)_7rem]">
+                  <div className="col-span-full flex items-center justify-between">
+                    <span className="text-sm font-bold text-[#08675d]">{label}</span>
+                    {draft.length > 1 && <button type="button" aria-label={'Retirer l’article ' + (index + 1)}
+                      onClick={() => setDraft(prev => prev.filter(line => line.key !== key))}
+                      className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50">
+                      <Trash2 size={15} aria-hidden="true"/> Retirer
+                    </button>}
+                  </div>
+                  <label className="min-w-0 text-sm font-semibold">Produit <span className="text-rose-700">*</span>
+                    <select id={'create-order-product' + suffix} aria-required="true" value={article.productId || ''}
+                      onChange={e => change(key, {productId: Number(e.target.value), quantite: article.quantite})}
+                      className="input mt-1.5 w-full min-w-0">
+                      <option value="">{isLoading ? 'Chargement…' : 'Choisir un produit'}</option>
+                      {products.map(p => <option key={p.id} value={p.id}>{p.nom} - {p.code}</option>)}
+                    </select>
+                  </label>
+                  <label className="min-w-0 text-sm font-semibold">Quantité <span className="text-rose-700">*</span>
+                    <input id={'create-order-quantity' + suffix} type="number" inputMode="numeric" min="1" step="1" required
+                      value={article.quantite || ''} onChange={e => change(key, {...article, quantite: Number(e.target.value)})}
+                      className="input mt-1.5 w-full"/>
+                  </label>
+                  {!isLoading && !isError && !!article.productId && !product && <p role="alert" className="col-span-full text-sm text-rose-700">
+                    Produit indisponible. Choisissez une autre fiche.
+                  </p>}
+                  {product && <OrderOptions product={product} selection={selection} change={value => change(key, {...article, ...value})}/>}
+                  {missing.length > 0 && <p role="status" className="col-span-full text-sm font-semibold text-amber-800">
+                    Choix à compléter · {missing.join(', ')}
+                  </p>}
+                  {product && validQty && amount <= 0 && !grouped && <p role="alert" className="col-span-full text-sm text-rose-700">
+                    Vérifiez le prix sur la fiche produit.
+                  </p>}
+                  {product && validQty && <div className="col-span-full flex flex-wrap justify-between gap-2 text-sm">
+                    <span className="min-w-0 break-words text-[#455b59]">{article.quantite} × {productLabel(selection, product.nom)}</span>
+                    <strong className="tabular-nums">{formatCurrency(amount)}</strong>
+                  </div>}
+                </div>;
+              })}
+              <button type="button" onClick={add} disabled={mutation.isPending || draft.length >= 100}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-[#087876] bg-[#f4fbf9] py-3 text-sm font-bold text-[#07675f] hover:bg-[#e1f5ed] disabled:opacity-50">
+                <Plus size={18} aria-hidden="true"/>Ajouter un article
+              </button>
+              {grouped && <p className="text-xs text-[#455b59]">Le tarif par quantité regroupe les variantes d’un même produit.</p>}
+            </section>
+          </div>
+
+          <div className="shrink-0 border-t border-[#d7e3df] bg-[#f6fbf9] px-4 py-3 sm:px-6">
+            <div aria-live="polite" className="mb-3 flex flex-wrap items-center justify-between gap-1 text-sm font-semibold">
+              <span>{complete ? 'Total' : 'Sous-total'} · {units} unité{units > 1 ? 's' : ''}</span>
+              <strong className="text-xl font-extrabold tabular-nums text-[#08675d]">{formatCurrency(total)}</strong>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 sm:gap-3">
+              <button
+                type="button"
+                onClick={onClose}
+                className="btn btn-secondary sm:min-w-28"
+                disabled={mutation.isPending}
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary grow sm:grow-0"
+                disabled={mutation.isPending || !complete}
+              >
+                {mutation.isPending ? 'Création...' : 'Créer la commande'}
+              </button>
+            </div>
           </div>
         </form>
       </div>

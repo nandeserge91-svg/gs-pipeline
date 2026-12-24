@@ -103,7 +103,10 @@ function fixture(t, { deliveryType = 'LOCAL', role = 'LIVREUR', rollback = false
         },
         product: {
           findUnique: async () => ({ id: 5, nom: 'Produit test', stockActuel: draft.stock }),
-          update: async ({ data }) => { draft.stock = data.stockActuel; }
+          update: async ({ data }) => {
+            draft.stock += data.stockActuel.increment;
+            return { stockActuel: draft.stock };
+          }
         },
         stockMovement: { create: async () => ({}) },
         orderAttribution: {

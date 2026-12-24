@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productWithQuantity } from '@/utils/productOptions';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { 
@@ -435,7 +435,7 @@ export default function RDV() {
 
               <div className="border-t border-gray-200 pt-3 mb-3">
                 <p className="text-sm text-gray-700">
-                  <span className="font-medium">Produit:</span> {productLabel(order, order.product?.nom || order.produitNom)} (x{order.quantite})
+                  <span className="font-medium">Produit:</span> {productWithQuantity(order, order.product?.nom || order.produitNom)}
                 </p>
               </div>
 
@@ -490,7 +490,7 @@ export default function RDV() {
                 {selectedOrder.clientTelephone}
               </a>
               <p className="mt-2 text-sm">
-                <strong>Produit:</strong> {productLabel(selectedOrder, selectedOrder.product?.nom || selectedOrder.produitNom)} (x{selectedOrder.quantite})
+                <strong>Produit:</strong> {productWithQuantity(selectedOrder, selectedOrder.product?.nom || selectedOrder.produitNom)}
               </p>
               <p className="text-sm">
                 <strong>Montant:</strong> {formatCurrency(selectedOrder.montant)}

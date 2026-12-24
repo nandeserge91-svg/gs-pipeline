@@ -45,6 +45,11 @@ export function prepareOptions(draft: OptionsDraft) {
   return {lists};
 }
 
+export function productWithQuantity(order: Pick<Order, 'quantite' | 'produitNom' | 'articles'> & Selection, name = order.produitNom) {
+  const label = productLabel(order, name);
+  return order.articles?.length ? label : label + ' × ' + order.quantite;
+}
+
 export function productLabel(order: Selection & {produitNom?: string | null}, name = order.produitNom) {
   return [name, order.codeModele && 'Modèle ' + order.codeModele, order.couleur,
     order.taille && 'Taille ' + order.taille].filter(Boolean).join(' · ');

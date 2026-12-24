@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productLabel, productWithQuantity } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Package, CheckCircle, XCircle, TrendingUp, Truck } from 'lucide-react';
@@ -211,7 +211,7 @@ export default function Overview() {
                 </div>
                 <div className="border-t border-blue-200 pt-2 mt-2">
                   <p className="text-sm text-gray-700">
-                    <strong>Produit :</strong> {productLabel(order)} (x{order.quantite})
+                    <strong>Produit :</strong> {productWithQuantity(order)}
                   </p>
                   <p className="text-xs text-gray-600 mt-1">
                     <strong>Paiement :</strong> {order.modePaiement} - {order.referencePayment}

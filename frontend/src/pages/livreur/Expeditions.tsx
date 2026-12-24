@@ -1,4 +1,4 @@
-import { productLabel } from '@/utils/productOptions';
+import { productWithQuantity } from '@/utils/productOptions';
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Package, Phone, MapPin, CheckCircle, XCircle } from 'lucide-react';
@@ -179,7 +179,7 @@ export default function Expeditions() {
             </a>
           </div>
           <div className="text-sm text-gray-600 pt-2 border-t">
-            <strong>Produit:</strong> {productLabel(order)} (x{order.quantite})
+            <strong>Produit:</strong> {productWithQuantity(order)}
           </div>
           {order.codeExpedition && (
             <div className="text-sm font-mono bg-gray-100 p-2 rounded">
@@ -385,7 +385,7 @@ export default function Expeditions() {
                 </p>
               )}
               <p className="text-sm mt-2">
-                <strong>Produit:</strong> {productLabel(selectedOrder)} (x{selectedOrder.quantite})
+                <strong>Produit:</strong> {productWithQuantity(selectedOrder)}
               </p>
               {selectedOrder.codeExpedition && (
                 <p className="text-sm font-mono bg-white p-2 rounded mt-2">
@@ -451,7 +451,7 @@ export default function Expeditions() {
                 </a>
                 <div className="mt-3 pt-3 border-t">
                   <p className="text-sm">
-                    <strong>Produit:</strong> {productLabel(selectedExpedition)} (x{selectedExpedition.quantite})
+                    <strong>Produit:</strong> {productWithQuantity(selectedExpedition)}
                   </p>
                   <p className="text-xl font-bold text-gray-900 mt-2">
                     {formatCurrency(selectedExpedition.montant)}

@@ -1,4 +1,6 @@
 import express from 'express';
+import { Prisma } from '@prisma/client';
+import { orderProducts } from '../utils/order-articles.js';
 
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 
@@ -92,15 +94,27 @@ router.get('/overview', authorize('ADMIN', 'GESTIONNAIRE'), async (req, res) => 
       _count: true
     });
 
-    // Top produits
-    const topProducts = await prisma.order.groupBy({
-      by: ['produitNom'],
-      where: { ...dateFilter, status: 'LIVREE' },
-      _count: true,
-      _sum: { montant: true },
-      orderBy: { _count: { produitNom: 'desc' } },
-      take: 10
-    });
+    // Les commandes à plusieurs lignes contribuent au montant de chaque produit.
+    const delivered = { ...dateFilter, status: 'LIVREE' };
+    const [single, multiple] = await Promise.all([
+      prisma.order.groupBy({
+        by: ['produitNom'], where: { ...delivered, articles: { equals: Prisma.DbNull } },
+        _count: true, _sum: { montant: true }
+      }),
+      prisma.order.findMany({
+        where: { ...delivered, articles: { not: Prisma.DbNull } }, select: { articles: true }
+      })
+    ]);
+    const ranking = new Map(single.map(row => [row.produitNom, row]));
+    for (const order of multiple) {
+      for (const { produitNom, montant } of orderProducts(order)) {
+        const row = ranking.get(produitNom) || { produitNom, _count: 0, _sum: { montant: 0 } };
+        row._count++;
+        row._sum.montant += montant;
+        ranking.set(produitNom, row);
+      }
+    }
+    const topProducts = [...ranking.values()].sort((a, b) => b._count - a._count).slice(0, 10);
 
     // Top villes
     const topCities = await prisma.order.groupBy({
@@ -530,6 +544,7 @@ router.get('/products-by-date', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE
       select: {
         id: true,
         produitNom: true,
+        articles: true,
         productId: true,
         quantite: true,
         status: true,
@@ -572,42 +587,30 @@ router.get('/products-by-date', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE
       ? ordersWithTrafficSource
       : ordersWithTrafficSource.filter(order => order.trafficSource === sourceFilter);
 
-    // Grouper par produit et calculer les statistiques
-    const productStats = {};
-
-    filteredOrders.forEach(order => {
-      // Utiliser productId si disponible, sinon produitNom
-      const key = order.productId || order.produitNom;
-      const productName = order.product?.nom || order.produitNom;
-      const productCode = order.product?.code || 'N/A';
-
-      if (!productStats[key]) {
-        productStats[key] = {
-          productId: order.productId,
-          productCode,
-          productName,
-          stockActuel: order.product?.stockActuel || 0,
-          stockExpress: order.product?.stockExpress || 0,
-          totalCommandes: 0,
-          totalFacebook: 0,
-          totalRetargeting: 0,
-          totalTikTok: 0,
-          totalAutresSources: 0,
-          totalEnAttente: 0,
-          totalValides: 0,
-          totalLivres: 0,
-          totalAnnules: 0,
-          totalExpeditionExpress: 0,
-          quantiteTotale: 0,
-          quantiteEnAttente: 0,
-          quantiteValidee: 0,
-          quantiteLivree: 0,
-          quantiteExpeditionExpress: 0
-        };
-      }
-
-      const stats = productStats[key];
-      
+    // Les totaux de commandes restent uniques même quand plusieurs fiches figurent sur le bon.
+    const ids = [...new Set(filteredOrders.flatMap(order => order.articles?.map(line => line.productId) || []))];
+    const products = ids.length ? await prisma.product.findMany({
+      where: { id: { in: ids } }, select: { id: true, code: true, nom: true, stockActuel: true, stockExpress: true }
+    }) : [];
+    const catalog = new Map(products.map(p => [p.id, p]));
+    const counters = () => ({
+      totalCommandes: 0,
+      totalFacebook: 0,
+      totalRetargeting: 0,
+      totalTikTok: 0,
+      totalAutresSources: 0,
+      totalEnAttente: 0,
+      totalValides: 0,
+      totalLivres: 0,
+      totalAnnules: 0,
+      totalExpeditionExpress: 0,
+      quantiteTotale: 0,
+      quantiteEnAttente: 0,
+      quantiteValidee: 0,
+      quantiteLivree: 0,
+      quantiteExpeditionExpress: 0
+    });
+    const count = (stats, order) => {
       stats.totalCommandes++;
       stats.quantiteTotale += order.quantite;
 
@@ -620,72 +623,66 @@ router.get('/products-by-date', authorize('ADMIN', 'GESTIONNAIRE', 'GESTIONNAIRE
       } else {
         stats.totalAutresSources++;
       }
-      
+
       if (order.status === 'NOUVELLE' || order.status === 'A_APPELER') {
         stats.totalEnAttente++;
         stats.quantiteEnAttente += order.quantite;
       }
-      
+
       if (
-        order.status === 'VALIDEE' || 
-        order.status === 'ASSIGNEE' || 
-        order.status === 'LIVREE' || 
+        order.status === 'VALIDEE' ||
+        order.status === 'ASSIGNEE' ||
+        order.status === 'LIVREE' ||
         order.status === 'REFUSEE' ||
         order.status === 'ANNULEE_LIVRAISON' ||
         order.status === 'RETOURNE' ||
-        order.status === 'EXPEDITION' || 
-        order.status === 'EXPRESS' || 
-        order.status === 'EXPRESS_ARRIVE' || 
+        order.status === 'EXPEDITION' ||
+        order.status === 'EXPRESS' ||
+        order.status === 'EXPRESS_ARRIVE' ||
         order.status === 'EXPRESS_LIVRE'
       ) {
         stats.totalValides++;
         stats.quantiteValidee += order.quantite;
       }
-      
+
       // Compter les produits livrés
       if (order.status === 'LIVREE' || order.status === 'EXPRESS_LIVRE') {
         stats.totalLivres++;
         stats.quantiteLivree += order.quantite;
       }
-      
+
       // Compter les annulations
       if (order.status === 'ANNULEE' || order.status === 'INJOIGNABLE') {
         stats.totalAnnules++;
       }
-      
+
       // Compter les EXPEDITION et EXPRESS
       if (
-        order.status === 'EXPEDITION' || 
-        order.status === 'EXPRESS' || 
-        order.status === 'EXPRESS_ARRIVE' || 
+        order.status === 'EXPEDITION' ||
+        order.status === 'EXPRESS' ||
+        order.status === 'EXPRESS_ARRIVE' ||
         order.status === 'EXPRESS_LIVRE'
       ) {
         stats.totalExpeditionExpress++;
         stats.quantiteExpeditionExpress += order.quantite;
       }
-    });
-
-    const result = Object.values(productStats).sort((a, b) => 
-      b.totalCommandes - a.totalCommandes
-    );
-
-    const totals = {
-      totalCommandes: result.reduce((sum, p) => sum + p.totalCommandes, 0),
-      totalFacebook: result.reduce((sum, p) => sum + p.totalFacebook, 0),
-      totalRetargeting: result.reduce((sum, p) => sum + p.totalRetargeting, 0),
-      totalTikTok: result.reduce((sum, p) => sum + p.totalTikTok, 0),
-      totalAutresSources: result.reduce((sum, p) => sum + p.totalAutresSources, 0),
-      totalEnAttente: result.reduce((sum, p) => sum + p.totalEnAttente, 0),
-      totalValides: result.reduce((sum, p) => sum + p.totalValides, 0),
-      totalLivres: result.reduce((sum, p) => sum + p.totalLivres, 0),
-      totalAnnules: result.reduce((sum, p) => sum + p.totalAnnules, 0),
-      totalExpeditionExpress: result.reduce((sum, p) => sum + p.totalExpeditionExpress, 0),
-      quantiteTotale: result.reduce((sum, p) => sum + p.quantiteTotale, 0),
-      quantiteEnAttente: result.reduce((sum, p) => sum + p.quantiteEnAttente, 0),
-      quantiteValidee: result.reduce((sum, p) => sum + p.quantiteValidee, 0),
-      quantiteLivree: result.reduce((sum, p) => sum + p.quantiteLivree, 0),
-      quantiteExpeditionExpress: result.reduce((sum, p) => sum + p.quantiteExpeditionExpress, 0)
     };
+    const totals = counters();
+    const productStats = new Map();
+    for (const order of filteredOrders) {
+      count(totals, order);
+      for (const line of orderProducts(order)) {
+        const key = line.productId ?? line.produitNom;
+        const product = order.product || catalog.get(line.productId);
+        if (!productStats.has(key)) productStats.set(key, {
+          productId: line.productId, productName: product?.nom || line.produitNom,
+          productCode: product?.code || 'N/A', stockActuel: product?.stockActuel || 0,
+          stockExpress: product?.stockExpress || 0, ...counters()
+        });
+        count(productStats.get(key), { ...order, quantite: line.quantite });
+      }
+    }
+    const result = [...productStats.values()].sort((a, b) => b.totalCommandes - a.totalCommandes);
 
     res.json({ 
       products: result,

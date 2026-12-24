@@ -29,7 +29,16 @@ export interface User {
   createdAt: string;
 }
 
+export interface OrderArticle {
+  productId: number;
+  quantite: number;
+  couleur?: string | null;
+  codeModele?: string | null;
+  taille?: string | null;
+}
+
 export interface Order {
+  articles?: (OrderArticle & { produitNom: string; montant: number })[] | null;
   id: number;
   orderReference: string;
   clientNom: string;
