@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
-import { ArrowLeft, Check, ChevronRight, ImagePlus, Package, Pencil, Plus, RefreshCw, Search, Send, ShoppingBag, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronRight, ImagePlus, Package, Pencil, Plus, RefreshCw, Search, Send, ShoppingBag, Star, X } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import { formatCurrency, getStatusLabel } from '@/utils/statusHelpers';
@@ -20,7 +20,11 @@ type CardColor = {id: number; label: string};
 type ColorDraft = {key: number; id?: number; label: string; photo?: Blob};
 type ProductCard = { id: number; code: string; name: string; description: string; price: number;
   colors?: CardColor[]; productColors?: string[];
-  version: number; message: string; hasPhoto: boolean };
+  version: number; message: string; hasPhoto: boolean; photoCount?: number };
+const maxPhotos = 5;
+const photoCount = (item: ProductCard) => item.photoCount ?? (item.hasPhoto ? 1 : 0);
+const positions = (count: number) => Array.from({length: count}, (_, i) => i);
+type Picture = number | Blob;
 export type ShopView = 'catalog'|'orders'|'create';
 const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const quiet = { retry: false, refetchOnWindowFocus: false, refetchOnReconnect: false, gcTime: 0 };
@@ -50,7 +54,7 @@ function OrderList({customer}: {customer: Customer}) {
 }
 
 // Charger uniquement les photos visibles, avec la session du gestionnaire.
-function CardPhoto({item, colorId, ready}: {item: ProductCard; colorId?: number; ready?: (ok: boolean) => void}) {
+function CardPhoto({item, colorId, position = 0, ready}: {item: ProductCard; colorId?: number; position?: number; ready?: (ok: boolean) => void}) {
   const el = useRef<HTMLSpanElement>(null);
   const [src, setSrc] = useState('');
   const [failed, fail] = useState(false);
@@ -67,9 +71,9 @@ function CardPhoto({item, colorId, ready}: {item: ProductCard; colorId?: number;
   }, [item.id, item.hasPhoto, item.version, colorId]);
   // La miniature et l’aperçu partagent un seul téléchargement privé.
   const picture = useQuery({
-    queryKey: ['wa-card-photo', item.id, item.version, colorId], ...quiet, enabled: visible, staleTime: Infinity,
+    queryKey: ['wa-card-photo', item.id, item.version, colorId, position], ...quiet, enabled: visible, staleTime: Infinity,
     queryFn: async ({signal}) => (await api.get<Blob>(base + '/catalog/' + item.id + '/photo',
-      {params: {v: item.version, color: colorId}, signal, responseType: 'blob', timeout: 15000})).data
+      {params: {v: item.version, color: colorId, position: position || undefined}, signal, responseType: 'blob', timeout: 15000})).data
   });
   useEffect(() => {
     if (!picture.data) return;
@@ -101,6 +105,61 @@ async function resize(file: File) {
     if (!jpeg || jpeg.size > 1024 * 1024) throw Error('Choisissez une photo plus petite.');
     return jpeg;
   } finally { image.close(); }
+}
+
+function LocalPhoto({file}: {file: Blob}) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return src ? <img src={src} alt="Aperçu de la photo"/> : null;
+}
+
+function GalleryEditor({item, pictures, change, run, busy}: {
+  item: ProductCard; pictures: Picture[]; change: (next: Picture[]) => void;
+  run: (action: () => Promise<void>) => void; busy: boolean;
+}) {
+  const [progress, setProgress] = useState('');
+  const add = (files: File[]) => run(async () => {
+    if (pictures.length + files.length > maxPhotos) {
+      throw Error('5 photos maximum. Vous pouvez encore ajouter ' + (maxPhotos - pictures.length) + ' photo(s).');
+    }
+    const additions: Blob[] = [];
+    try {
+      for (const file of files) {
+        setProgress('Préparation · ' + (additions.length + 1) + '/' + files.length);
+        additions.push(await resize(file));
+      }
+      change([...pictures, ...additions]);
+    } finally { setProgress(''); }
+  });
+  return <fieldset className="wc-gallery-edit">
+    <legend>Photos du produit · {pictures.length}/{maxPhotos}</legend>
+    <small>{pictures.length > 1 ? 'La première photo est la couverture. Utilisez l’étoile pour la changer.' :
+      'Jusqu’à 5 photos facultatives. Vous pouvez en sélectionner plusieurs à la fois.'}</small>
+    {pictures.length > 0 && <div className="wc-media wc-thumbs">
+      {pictures.map((picture, i) => <div key={typeof picture === 'number' ? 'saved-' + picture : 'new-' + i}>
+        {typeof picture === 'number' ? <CardPhoto item={item} position={picture}/> : <LocalPhoto file={picture}/>}
+        <button type="button" aria-label={'Retirer la photo ' + (i+1)} title="Retirer" disabled={busy}
+          onClick={() => change(pictures.filter((_,j) => j !== i))}><X size={14}/></button>
+        <button type="button" disabled={busy || !i} className="wc-cover" aria-pressed={!i}
+          title={i ? 'Choisir comme couverture' : 'Couverture'}
+          aria-label={i ? 'Choisir la photo ' + (i+1) + ' comme couverture' : 'Photo de couverture'}
+          onClick={() => change([picture, ...pictures.filter((_,j) => j !== i)])}>
+          <Star size={14} fill={i ? 'none' : 'currentColor'}/></button>
+      </div>)}
+    </div>}
+    {pictures.length < maxPhotos && <label className="wc-button"><ImagePlus size={16}/>{progress || 'Ajouter des photos'}
+      <input className="sr-only" type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy}
+        aria-label="Ajouter des photos au produit" onChange={e => {
+          const files = Array.from(e.target.files || []);
+          e.target.value = '';
+          if (files.length) void add(files);
+        }}/>
+    </label>}
+  </fieldset>;
 }
 
 function ColorEditor({item, row, index, busy, change, remove, run}: {
@@ -142,8 +201,7 @@ function ColorEditor({item, row, index, busy, change, remove, run}: {
 function Editor({item, adding, busy, run, saved}: {
   item: ProductCard; adding: boolean; busy: boolean; run: (action: () => Promise<void>) => void; saved: () => Promise<void>
 }) {
-  const [photo, setPhoto] = useState<Blob | null>();
-  const [preview, setPreview] = useState('');
+  const [pictures, setPictures] = useState<Picture[]>(() => positions(photoCount(item)));
   const [text, setText] = useState(item.description);
   const nextColor = useRef(0);
   const [colors, setColors] = useState<ColorDraft[]>(() => (item.colors || []).map(c => ({ ...c, key: c.id })));
@@ -152,20 +210,16 @@ function Editor({item, adding, busy, run, saved}: {
     setColors(prev => [...prev, {key, label: ''}]);
     requestAnimationFrame(() => document.querySelector<HTMLElement>('.wc-color-edit:last-of-type input:not([type=file]), .wc-color-edit:last-of-type select')?.focus());
   };
-  useEffect(() => {
-    if (!photo) return;
-    const url = URL.createObjectURL(photo);
-    setPreview(url);
-    return () => URL.revokeObjectURL(url);
-  }, [photo]);
   return <form className="wc-editor" onSubmit={e => {
     e.preventDefault();
     run(async () => {
       const data = new FormData();
       data.append('description', text);
       data.append('version', String(item.version));
-      if (photo) data.append('photo', photo, 'catalogue.jpg');
-      if (photo === null) data.append('remove', 'true');
+      if (pictures.length !== photoCount(item) || pictures.some((picture, i) => picture !== i)) {
+        data.append('gallery', JSON.stringify(pictures.map(p => typeof p === 'number' ? p : null)));
+        for (const picture of pictures) if (typeof picture !== 'number') data.append('galleryPhoto', picture, 'produit.jpg');
+      }
       if (colors.length || item.colors?.length) {
         const labels = colors.map(c => c.label.trim().replace(/\s+/g,' ').normalize('NFC').toLocaleLowerCase('fr'));
         if (labels.includes('') || new Set(labels).size !== labels.length) throw Error('Indiquez un nom distinct pour chaque couleur.');
@@ -180,18 +234,7 @@ function Editor({item, adding, busy, run, saved}: {
     });
   }}>
     <strong>{item.name} · {formatCurrency(item.price)}</strong>
-    <div className="wc-media">
-      {photo ? <img src={preview} alt="Aperçu de la photo"/> : item.hasPhoto && photo !== null && <CardPhoto item={item}/>}
-      <label className="wc-button"><ImagePlus size={16}/>Photo générale (facultative)
-        <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy}
-          onChange={e => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) run(async () => setPhoto(await resize(file)));
-          }}/>
-      </label>
-      {(photo || (item.hasPhoto && photo !== null)) && <button type="button" disabled={busy} onClick={() => setPhoto(null)}>Retirer</button>}
-    </div>
+    <GalleryEditor item={item} pictures={pictures} change={setPictures} busy={busy} run={run}/>
     <fieldset className="wc-color-editor">
       <legend>Couleurs et photos</legend>
       <small>Une photo par couleur. Ces choix restent propres à WhatsApp.</small>
@@ -222,6 +265,9 @@ export function CommerceDialog({view, thread, customer, last, close}: {
   const [notice, notify] = useState('');
   const [selected, select] = useState<ProductCard>();
   const [color, pick] = useState<CardColor>();
+  const [chosen, setChosen] = useState<number[]>([]);
+  const [preview, setPreview] = useState<number>();
+  const [progress, setProgress] = useState('');
   const [editing, edit] = useState(false);
   const [busy, wait] = useState(false);
   const [error, report] = useState('');
@@ -251,6 +297,8 @@ export function CommerceDialog({view, thread, customer, last, close}: {
   };
   const choose = (p?: ProductCard) => {
     select(p); pick(undefined); edit(!!p && adding); report(''); notify(''); setReady(false);
+    setChosen(p?.hasPhoto && !p.colors?.length ? [0] : []);
+    setPreview(undefined);
     if (dialog.current) dialog.current.scrollTop = 0;
   };
   const reload = async () => {
@@ -275,18 +323,37 @@ export function CommerceDialog({view, thread, customer, last, close}: {
     if (color && !fresh.colors?.some(c => c.id === color.id && c.label === color.label)) throw Error('Cette couleur a changé. Rouvrez la fiche.');
     show('create');
   });
-  const sendKey = (p: ProductCard) => productKey(p) + '-' + (color?.id || 0);
+  const photoKey = (p: ProductCard, position?: number) => productKey(p) + '-' + (color?.id || 0) + '-' + (position ?? 'main');
+  const batch: (number | undefined)[] = color || !selected?.hasPhoto ? [undefined, ...chosen] : chosen;
+  const pending = selected ? batch.filter(i => !sent.has(photoKey(selected, i))) : [];
+  const changeSelection = (next: number[], position?: number) => {
+    if (preview !== position) setReady(false);
+    setPreview(position);
+    setChosen(next);
+  };
   const send = (p: ProductCard) => run(async () => {
-    if (!thread || !reference || uncertain || sent.has(sendKey(p))) return;
+    if (!thread || !reference || uncertain || !pending.length || pending.length > maxPhotos) return;
+    changeSelection(chosen, pending[0]);
+    let previous = reference;
+    let confirmed = 0;
     try {
-      const {data} = await api.post<{entryId: number}>(base + '/threads/' + thread.id + '/reply/product',
-        {productId: p.id, price: p.price, version: p.version, name: p.name, lastId: reference, colorId: color?.id}, {timeout: 60000});
-      setReference(data.entryId);
-      setSent(prev => new Set(prev).add(sendKey(p)));
+      for (const position of pending) {
+        if (pending.length > 1) setProgress('Envoi · ' + (confirmed + 1) + '/' + pending.length);
+        const {data} = await api.post<{entryId: number}>(base + '/threads/' + thread.id + '/reply/product',
+          {productId: p.id, price: p.price, version: p.version, name: p.name, colorId: color?.id,
+            position, continuation: confirmed > 0, lastId: previous}, {timeout: 60000});
+        if (!data.entryId) throw Error('Envoi non confirmé.');
+        previous = data.entryId;
+        setReference(previous);
+        setSent(prev => new Set(prev).add(photoKey(p, position)));
+        confirmed++;
+      }
     } catch (err) {
       setUncertain(true);
+      if (confirmed) throw Error('Envoi interrompu. Photos confirmées pour cet envoi · ' + confirmed + '/' + pending.length + '.');
       throw err;
     } finally {
+      setProgress('');
       for (const key of [['wa-chat', thread.id], ['wa-threads'], ['wa-unread']]) {
         void cache.invalidateQueries({queryKey: key});
       }
@@ -295,9 +362,13 @@ export function CommerceDialog({view, thread, customer, last, close}: {
   const needle = normalize(query.trim());
   const items = catalog.data?.filter(p => normalize(p.name + ' ' + p.code).includes(needle)) || [];
   const creating = screen === 'create' && thread;
-  const done = selected && sent.has(sendKey(selected));
+  const done = !!batch.length && !pending.length;
   const needsColor = !!selected?.colors?.length && !color;
   const hasPhoto = selected?.hasPhoto || !!color;
+  const total = selected ? photoCount(selected) : 0;
+  const showGallery = total > 1 || (!!selected?.colors?.length && total > 0);
+  const previewNumber = pending.indexOf(preview ?? (color ? undefined : 0)) + 1;
+  const secondary = thread && !needsColor && !busy && previewNumber > 1;
   const changed = reference !== last;
   const title = creating ? 'Créer une commande' : screen === 'orders' ? 'Commandes du client' :
     adding ? 'Ajouter un produit' : editing ? 'Modifier la fiche' : selected ? 'Fiche produit' : 'Catalogue';
@@ -337,7 +408,7 @@ export function CommerceDialog({view, thread, customer, last, close}: {
             <p>{query ? 'Aucun résultat pour cette recherche.' : adding ? 'Aucun autre produit actif à ajouter.' : 'Aucun produit dans le catalogue WhatsApp.'}</p> :
             items.map(p => <button key={productKey(p)} className="wc-row" onClick={() => choose(p)}>
               <CardPhoto item={p} colorId={p.hasPhoto ? undefined : p.colors?.[0]?.id}/>
-              <span><strong>{p.name}</strong><small>{p.code}{!!p.colors?.length && ' · ' + p.colors.map(c => c.label).join(', ')}</small></span>
+              <span><strong>{p.name}</strong><small>{p.code}{photoCount(p) > 1 && ' · ' + photoCount(p) + ' photos'}{!!p.colors?.length && ' · ' + p.colors.map(c => c.label).join(', ')}</small></span>
               <b>{formatCurrency(p.price)}</b><ChevronRight size={16}/>
             </button>)}
         </div>
@@ -356,18 +427,55 @@ export function CommerceDialog({view, thread, customer, last, close}: {
           <legend>Choisir une couleur</legend>
           {selected.colors.map(c => <button type="button" key={c.id} aria-pressed={color?.id === c.id}
             disabled={busy} onClick={() => {
-              if (color?.id !== c.id) { setReady(false); pick(c); }
+              if (color?.id !== c.id) { setReady(false); pick(c); changeSelection([]); }
+              else changeSelection(chosen);
             }}>
             <CardPhoto item={selected} colorId={c.id}/><span>{c.label}</span>
             {color?.id === c.id && <Check size={14}/>}
           </button>)}
         </fieldset>}
         <div className="wc-preview"><div>
-          {hasPhoto && <CardPhoto key={sendKey(selected)} item={selected} colorId={color?.id} ready={setReady}/>}
-          <p dir="auto">{selected.message}{color && '\nCouleur — ' + color.label}</p>
+          {hasPhoto && <CardPhoto key={photoKey(selected, preview)} item={selected}
+            colorId={preview === undefined ? color?.id : undefined} position={preview} ready={setReady}/>}
+          {secondary ? <div className="wc-caption-note">
+            <small>Photo {previewNumber}/{pending.length} · Sans légende</small>
+            <button type="button" onClick={() => changeSelection(chosen, pending[0])}>Voir la première photo et son texte</button>
+          </div> : <p dir="auto">{selected.message}{color && '\nCouleur — ' + color.label}</p>}
         </div></div>
-        <div className="wc-info"><small>{needsColor ? 'Sélectionnez une couleur' : hasPhoto ? 'Photo et message' : 'Message sans photo'} · Réf. interne {selected.code}</small>
-          {admin && <button type="button" className="wc-button" disabled={busy} onClick={() => { edit(true); report(''); }}>
+        {showGallery && <fieldset className="wc-gallery">
+          <legend>{thread && !needsColor ? 'Photos à envoyer · ' + pending.length + '/' + maxPhotos : 'Photos du produit'}</legend>
+          {thread && !needsColor && <div className="wc-info">
+            <small>{color ? (sent.has(photoKey(selected)) ? 'Photo de la couleur déjà envoyée.' :
+              'Photo de la couleur incluse. Ajoutez des vues du produit.') : 'Cochez les photos à envoyer.'}</small>
+            {!color && <button className="wc-button" disabled={busy} onClick={() =>
+              chosen.length === total ? changeSelection([]) : changeSelection(positions(total), 0)}>
+              {chosen.length === total ? 'Tout décocher' : 'Tout sélectionner'}</button>}
+          </div>}
+          <div className="wc-thumbs">
+            {positions(total).map(i => {
+              const sending = !!thread && !needsColor;
+              const included = chosen.includes(i);
+              const alreadySent = sending && sent.has(photoKey(selected, i));
+              return <button type="button" key={i}
+                aria-label={(sending ? 'Sélectionner' : 'Afficher') + ' la photo ' + (i+1) + (alreadySent ? ' (envoyée)' : '')}
+                aria-pressed={sending ? included : (preview ?? (color ? undefined : 0)) === i}
+                disabled={busy || alreadySent || (sending && !included && batch.length >= maxPhotos)}
+                onClick={() => {
+                  if (!sending) changeSelection(chosen, i);
+                  else if (included) {
+                    const next = chosen.filter(n => n !== i);
+                    changeSelection(next, next[next.length - 1]);
+                  } else changeSelection([...chosen, i], i);
+                }}>
+                <CardPhoto item={selected} position={i}/>
+                {sending && <span>{alreadySent ? <Check size={14}/> : included ? pending.indexOf(i) + 1 : ''}</span>}
+              </button>;
+            })}
+          </div>
+          {thread && pending.length > 1 && <small>Le texte accompagne uniquement la première photo.</small>}
+        </fieldset>}
+        <div className="wc-info"><small>{needsColor ? 'Sélectionnez une couleur' : hasPhoto ? (showGallery ? 'Galerie' : 'Photo et message') : 'Message sans photo'} · Réf. interne {selected.code}</small>
+          {admin && <button type="button" className="wc-button" disabled={busy} onClick={() => { edit(true); report(''); notify(''); }}>
             <Pencil size={15}/>Modifier</button>}</div>
         {admin && <button type="button" className="text-sm font-semibold text-rose-700" disabled={busy}
           onClick={() => remove(selected)}>Retirer du catalogue</button>}
@@ -376,8 +484,8 @@ export function CommerceDialog({view, thread, customer, last, close}: {
           {!busy && !done && (uncertain || changed) && <p className="wc-error" role="alert">Fermez le catalogue et vérifiez la conversation avant de continuer.</p>}
           <div className="wc-actions">
             {!done && <button className="btn btn-primary"
-              disabled={busy || needsColor || !reference || changed || uncertain || selected.price <= 0 || (hasPhoto && !ready)}
-              onClick={() => send(selected)}><Send size={16}/>Envoyer la fiche</button>}
+              disabled={busy || !pending.length || needsColor || !reference || changed || uncertain || selected.price <= 0 || (hasPhoto && !ready)}
+              onClick={() => send(selected)}><Send size={16}/>{progress || (pending.length > 1 ? 'Envoyer les ' + pending.length + ' photos' : 'Envoyer la fiche')}</button>}
             <button className={done ? 'btn btn-primary' : 'btn btn-secondary'}
               disabled={busy || needsColor} onClick={() => order(selected)}><Plus size={16}/>Créer une commande</button>
           </div>

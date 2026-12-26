@@ -239,6 +239,46 @@ test('Catalogue sur inscription volontaire, sans stock, envoi contrôlé et retr
   assert.equal(sent.length,1);
 });
 
+test('Galerie privée et couleur, limites et vérification de la fiche à chaque envoi', async t => {
+  const cover = {mime:'image/png', photo:png};
+  const extra = {...cover, photo:Buffer.concat([png, Buffer.from('extra')])};
+  const color = {...cover, photo:Buffer.concat([png, Buffer.from('color')])};
+  const product = {id:8, code:'A8', nom:'Accessoire', prixUnitaire:4000,
+    inboxCard: {...cover, description:'Compact', version:2, _count:{gallery:1}, colors:[{id:12,label:'Noir'}]}};
+  const visible = where => where.productId === 8 && where.version === 2 && where.product.actif && where.published;
+  const box = new WebInbox({
+    product: {findMany: async () => [product], findFirst: async () => product},
+    webInboxCardPhoto: {findFirst: async ({where}) => visible(where.card) && where.position === 1 ? extra : null},
+    webInboxColor: {findFirst: async ({where}) => visible(where.card) && where.id === 12 ? color : null}
+  });
+  const request = await serve(t, box);
+  const [card] = (await (await request('/catalog')).json()).products;
+  assert.equal(card.photoCount, 2);
+  const url = '/catalog/8/photo?v=2&position=1';
+  assert.deepEqual(Buffer.from(await (await request(url)).arrayBuffer()), extra.photo);
+  assert.equal((await request(url, 'LIVREUR')).status, 403);
+  assert.equal((await request(url + '&color=12')).status, 400);
+  assert.equal((await request('/catalog/8/photo?v=1&position=1')).status, 404);
+  assert.equal((await request('/catalog/8/photo?v=2&position=5')).status, 400);
+  const sent = [];
+  box.state = 'ready';
+  box.account = account;
+  box.reply = async (...args) => { sent.push(args); return {code:200,entryId:35 + sent.length}; };
+  const send = payload => request('/threads/9/reply/product','APPELANT',{
+    productId:8, lastId:35, version:card.version, name:card.name, price:card.price, colorId:12, ...payload
+  });
+  assert.equal((await send({position:1, colorId:undefined})).status,409);
+  assert.equal((await send({position:1, version:1})).status,409);
+  assert.equal((await send({position:2})).status,409);
+  assert.equal((await send({position:-1})).status,400);
+  assert.equal((await send({position:0, continuation:'true'})).status,400);
+  assert.equal((await send({})).status,200);
+  assert.equal((await send({position:1, lastId:36, continuation:true})).status,200);
+  assert.equal((await send({position:0, lastId:37, continuation:true})).status,200);
+  assert.deepEqual(sent.map(args => args[5].bytes), [color.photo, extra.photo, cover.photo]);
+  assert.deepEqual(sent.map(args => args[3]), [card.message + '\nCouleur — Noir', '', '']);
+});
+
 test('Un identifiant WhatsApp privé ne sert jamais de téléphone au client', async t => {
   const thread = {chat:'12345678900@lid'};
   const db = {

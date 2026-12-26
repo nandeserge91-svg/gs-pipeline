@@ -5,12 +5,14 @@ import { privateChat, validPhoto } from '../services/web-inbox.service.js';
 import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
 import { productOptions, ProductOptionError } from '../utils/product-options.js';
 import { inboxOrderFields, inboxOrderProduct } from '../utils/order-articles.js';
+import { galleryLimit, galleryPhoto, readGallery, saveGallery, validPosition } from '../services/web-inbox-gallery.js';
 
 const positive = n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
 const productFields = {
   id: true, code: true, nom: true, prixUnitaire: true, prix1: true, prix2: true, prix3: true,
   couleurs: true,
   inboxCard: { select: { description: true, version: true, mime: true,
+    _count: {select: {gallery: true}},
     colors: { select: { id: true, label: true }, orderBy: { id: 'asc' } } } }
 };
 
@@ -23,14 +25,16 @@ function card(p) {
     id: p.id, name: p.nom, code: p.code, price, description,
     message: [p.nom, description, price.toLocaleString('fr-FR') + ' F CFA'].filter(Boolean).join('\n'),
     version: p.inboxCard?.version ?? 0, hasPhoto: !!p.inboxCard?.mime,
+    photoCount: p.inboxCard?.mime ? 1 + (p.inboxCard._count?.gallery ?? 0) : 0,
     colors: p.inboxCard?.colors || [], productColors: p.couleurs || []
   };
 }
 const maxColors = 20;
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { files: maxColors + 1, fields: 4, fileSize: 1024 * 1024, fieldSize: 8192, parts: maxColors + 5 }
-}).fields([{name: 'photo', maxCount: 1}, {name: 'colorPhoto', maxCount: maxColors}]);
+  limits: { files: maxColors + galleryLimit, fields: 5, fileSize: 1024 * 1024, fieldSize: 8192, parts: maxColors + galleryLimit + 5 }
+}).fields([{name: 'photo', maxCount: 1}, {name: 'colorPhoto', maxCount: maxColors},
+  {name: 'galleryPhoto', maxCount: galleryLimit}]);
 const changed = res => res.status(409).json({ error: 'Fiche modifiée ou retirée. Actualisez le catalogue avant de continuer.' });
 
 // Les fichiers suivent l'ordre des lignes marquées « upload ». Une photo
@@ -110,8 +114,10 @@ export function catalogRoutes(box) {
     try {
       const where = { productId, version, product: { actif: true }, ...(req.user.role !== 'ADMIN' && { published: true }) };
       const colorId = req.query.color === undefined ? null : Number(req.query.color);
-      if (colorId !== null && !positive(colorId)) return res.sendStatus(400);
+      const position = Number(req.query.position ?? 0);
+      if ((colorId !== null && (!positive(colorId) || position !== 0)) || !validPosition(position)) return res.sendStatus(400);
       const file = colorId ? await colorPhoto(box.db, where, colorId)
+        : position ? await galleryPhoto(box.db, where, position)
         : await box.db.webInboxCard.findFirst({ where, select: { photo: true, mime: true } });
       if (!file?.photo || !validPhoto(file.mime, file.photo)) return res.sendStatus(404);
       res.set('X-Content-Type-Options', 'nosniff').type(file.mime).send(file.photo);
@@ -157,19 +163,24 @@ export function catalogRoutes(box) {
       const product = await box.db.product.findFirst({ where: { id: productId, actif: true }, select: { id: true, couleurs: true } });
       if (!product) return changed(res);
       const colors = readColors(req.body.colors, req.files?.colorPhoto || [], product);
+      const gallery = readGallery(req.body.gallery, req.files?.galleryPhoto || []);
+      if (gallery && (photo || req.body.remove === 'true')) return res.status(400).json({error: 'Sélection de photos ambiguë.'});
       const write = async db => {
         if (!version) {
           await db.webInboxCard.create({ data: { productId, ...data }, select: { productId: true } });
         } else {
           const result = await db.webInboxCard.updateMany({
-            where: { productId, version, published: !adding }, data: { ...data, version: { increment: 1 } }
+            where: { productId, version, published: !adding,
+              ...(req.body.remove === 'true' && {gallery: {none: {}}}) },
+            data: { ...data, version: { increment: 1 } }
           });
           if (!result.count) return false;
         }
+        if (gallery) await saveGallery(db, productId, gallery);
         if (colors) await saveColors(db, productId, colors);
         return true;
       };
-      if (!(colors ? await box.db.$transaction(write) : await write(box.db))) return changed(res);
+      if (!(colors || gallery ? await box.db.$transaction(write) : await write(box.db))) return changed(res);
       res.json({ ok: true });
     } catch (error) {
       if (error instanceof ProductOptionError) return res.status(400).json({error: error.message});
@@ -186,30 +197,37 @@ export function catalogRoutes(box) {
 // de réponse commune vérifie ensuite le compte, le fil et le dernier message.
 export function prepareProduct(box) {
   return async (req, res, next) => {
-    const { productId, name, price, version, lastId, colorId } = req.body || {};
+    const { productId, name, price, version, lastId, colorId, position, continuation } = req.body || {};
     if (colorId !== undefined && !positive(colorId)) return res.sendStatus(400);
+    if (position !== undefined && !validPosition(position)) return res.sendStatus(400);
+    if (continuation !== undefined && typeof continuation !== 'boolean') return res.sendStatus(400);
     if (!positive(productId) || !positive(lastId)) return res.sendStatus(400);
     try {
       const p = await box.db.product.findFirst({
         where: { id: productId, actif: true, inboxCard: { published: true } },
-        select: { ...productFields, inboxCard: { select: { ...productFields.inboxCard.select, photo: !colorId } } }
+        select: { ...productFields, inboxCard: { select: { ...productFields.inboxCard.select,
+          photo: position === 0 || (!colorId && position === undefined) } } }
       });
       if (!p) return changed(res);
       const current = card(p);
       if (current.price <= 0 || current.price !== price || current.name !== name || current.version !== version) return changed(res);
+      const where = {productId, version, published: true, product: {actif: true}};
+      let file;
       if (current.colors.length || colorId) {
         const color = current.colors.find(c => c.id === colorId);
         if (!color || (current.productColors.length && !current.productColors.includes(color.label))) return changed(res);
-        const file = await colorPhoto(box.db, { productId, version, published: true, product: {actif: true} }, colorId);
-        if (!file?.photo || !validPhoto(file.mime, file.photo)) return changed(res);
-        req.file = { mimetype: file.mime, buffer: file.photo };
+        if (position === undefined) file = await colorPhoto(box.db, where, colorId);
         current.message += '\nCouleur — ' + color.label;
-      } else if (current.hasPhoto) {
-        const { mime, photo } = p.inboxCard;
-        if (!photo || !validPhoto(mime, photo)) return changed(res);
-        req.file = { mimetype: mime, buffer: photo };
       }
-      req.body = { text: current.message, lastId };
+      if (position !== undefined && position >= current.photoCount) return changed(res);
+      if (position !== undefined || (!colorId && current.hasPhoto)) {
+        file = position ? await galleryPhoto(box.db, where, position) : p.inboxCard;
+      }
+      if (current.hasPhoto || colorId || continuation) {
+        if (!file?.photo || !validPhoto(file.mime, file.photo)) return changed(res);
+        req.file = {mimetype: file.mime, buffer: file.photo};
+      }
+      req.body = { text: continuation ? '' : current.message, lastId };
       next();
     } catch { res.status(500).json({ error: 'Impossible de vérifier la fiche.' }); }
   };

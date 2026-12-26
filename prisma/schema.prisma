@@ -892,8 +892,22 @@ model WebInboxCard {
   mime        String? @db.VarChar(20)
   version     Int     @default(1)
   colors      WebInboxColor[]
+  gallery     WebInboxCardPhoto[]
 
   @@map("web_inbox_cards")
+}
+
+// La couverture reste sur la fiche existante. Seules les vues suivantes
+// sont stockées ici, à partir de la position 1.
+model WebInboxCardPhoto {
+  productId Int
+  card      WebInboxCard @relation(fields: [productId], references: [productId], onDelete: Cascade)
+  position  Int
+  photo     Bytes
+  mime      String       @db.VarChar(20)
+
+  @@id([productId, position])
+  @@map("web_inbox_card_photos")
 }
 
 // Déclinaisons propres au catalogue WhatsApp. Une seule référence de stock.
