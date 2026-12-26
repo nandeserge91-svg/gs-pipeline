@@ -6,6 +6,7 @@ import web from 'whatsapp-web.js';
 import { InboxClient, WebInbox, parseEvent, publicEntry } from '../services/web-inbox.service.js';
 import { webInboxRoutes } from '../routes/web-inbox.routes.js';
 import { InboxUpdates } from '../services/inbox-updates.js';
+import { readColors } from '../routes/web-inbox-commerce.routes.js';
 
 const customer = '2250100000000@c.us';
 const account = '2250700000000@c.us';
@@ -156,6 +157,22 @@ function photoForm(lastId, text, bytes = png, type = 'image/png') {
   data.append('photo', new Blob([bytes], {type}), 'photo-client.png');
   return data;
 }
+
+test('Une photo par couleur, références conservées et choix valides uniquement', () => {
+  const file = { mimetype:'image/png', buffer:png };
+  const parse = (rows, files = [], couleurs = []) => readColors(JSON.stringify(rows),files,{couleurs});
+  assert.equal(readColors(undefined,[],{}),undefined);
+  const colors = parse([{label:' Noir ',id:3},{label:'Beige',upload:true}],[file]);
+  assert.deepEqual(colors[0],{id:3,data:{label:'Noir'}});
+  assert.equal(colors[1].data.photo,png);
+  assert.throws(() => parse([{label:'Noir'}]));
+  assert.throws(() => parse([{label:'Noir',id:1},{label:'NOIR ',id:2}]));
+  assert.throws(() => parse([{label:'Noir',id:1},{label:'Marron',id:1}]));
+  assert.throws(() => parse([{label:'Beige',upload:true}],[],['Beige']));
+  assert.throws(() => parse([{label:'Marron',upload:true}],[file],['Noir']));
+  assert.throws(() => parse([{label:'Noir',upload:true}],[{...file,buffer:Buffer.from('faux PNG')}]));
+  assert.throws(() => parse([],[file]));
+});
 
 test('Catalogue sur inscription volontaire, sans stock, envoi contrôlé et retrait par l’administrateur', async t => {
   const product = { id: 7, code: 'REVEIL-1', nom: 'Réveil', prixUnitaire: 7900, prix1: 5000,

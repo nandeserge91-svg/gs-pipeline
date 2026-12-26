@@ -16,7 +16,10 @@ type Contact = { id: number; name: string | null; phone: string | null };
 type Summary = Pick<Order, 'orderReference'|'clientNom'|'clientVille'|'produitNom'|'codeModele'|'couleur'|'taille'|
   'quantite'|'articles'|'montant'|'status'|'createdAt'>;
 type Customer = { phone: string | null; orders: Summary[]; more: boolean };
+type CardColor = {id: number; label: string};
+type ColorDraft = {key: number; id?: number; label: string; photo?: Blob};
 type ProductCard = { id: number; code: string; name: string; description: string; price: number;
+  colors?: CardColor[]; productColors?: string[];
   version: number; message: string; hasPhoto: boolean };
 export type ShopView = 'catalog'|'orders'|'create';
 const normalize = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -47,30 +50,35 @@ function OrderList({customer}: {customer: Customer}) {
 }
 
 // Charger uniquement les photos visibles, avec la session du gestionnaire.
-function CardPhoto({item, ready}: {item: ProductCard; ready?: (ok: boolean) => void}) {
+function CardPhoto({item, colorId, ready}: {item: ProductCard; colorId?: number; ready?: (ok: boolean) => void}) {
   const el = useRef<HTMLSpanElement>(null);
   const [src, setSrc] = useState('');
   const [failed, fail] = useState(false);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!item.hasPhoto || !el.current) return;
-    const controller = new AbortController();
-    let url = '';
+    if ((!item.hasPhoto && !colorId) || !el.current) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting || controller.signal.aborted) return;
+      if (!entry.isIntersecting) return;
       observer.disconnect();
-      api.get<Blob>(base + '/catalog/' + item.id + '/photo?v=' + item.version,
-        { signal: controller.signal, responseType: 'blob', timeout: 15000 })
-        .then(({data}) => {
-          if (controller.signal.aborted) return;
-          url = URL.createObjectURL(data);
-          setSrc(url);
-        }).catch(() => { if (!controller.signal.aborted) fail(true); });
+      setVisible(true);
     });
     observer.observe(el.current);
-    return () => { observer.disconnect(); controller.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [item.id, item.hasPhoto, item.version]);
+    return () => observer.disconnect();
+  }, [item.id, item.hasPhoto, item.version, colorId]);
+  // La miniature et l’aperçu partagent un seul téléchargement privé.
+  const picture = useQuery({
+    queryKey: ['wa-card-photo', item.id, item.version, colorId], ...quiet, enabled: visible, staleTime: Infinity,
+    queryFn: async ({signal}) => (await api.get<Blob>(base + '/catalog/' + item.id + '/photo',
+      {params: {v: item.version, color: colorId}, signal, responseType: 'blob', timeout: 15000})).data
+  });
+  useEffect(() => {
+    if (!picture.data) return;
+    const url = URL.createObjectURL(picture.data);
+    setSrc(url);
+    return () => URL.revokeObjectURL(url);
+  }, [picture.data]);
   return <span ref={el} className="wc-photo">
-    {failed ? <small>Indisponible</small> : src ?
+    {failed || picture.isError ? <small>Indisponible</small> : src ?
       <img src={src} alt={ready ? item.name : ''} onLoad={() => ready?.(true)} onError={() => fail(true)}/> : <Package size={20}/>}
   </span>;
 }
@@ -95,12 +103,55 @@ async function resize(file: File) {
   } finally { image.close(); }
 }
 
+function ColorEditor({item, row, index, busy, change, remove, run}: {
+  item: ProductCard; row: ColorDraft; index: number; busy: boolean;
+  change: (fields: Partial<ColorDraft>) => void; remove: () => void; run: (action: () => Promise<void>) => void;
+}) {
+  const [preview, setPreview] = useState('');
+  useEffect(() => {
+    if (!row.photo) return;
+    const url = URL.createObjectURL(row.photo);
+    setPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [row.photo]);
+  const control = {
+    'aria-label': 'Couleur ' + (index + 1), required: true, disabled: busy, value: row.label,
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => change({label: e.target.value})
+  };
+  return <div className="wc-color-edit">
+    {preview ? <img src={preview} alt={row.label}/> : row.id ? <CardPhoto item={item} colorId={row.id}/> :
+      <span className="wc-photo"><ImagePlus size={19}/></span>}
+    <div>
+      {item.productColors?.length ?
+        <select {...control}><option value="">Choisir la couleur</option>
+          {item.productColors.map(name => <option key={name}>{name}</option>)}
+        </select> : <input {...control} placeholder="Nom de la couleur" maxLength={50}/>}
+      <label className="wc-button"><ImagePlus size={14}/>{row.id || row.photo ? 'Changer la photo' : 'Ajouter la photo'}
+        <input className="sr-only" type="file" aria-label={'Photo couleur ' + (index + 1)}
+          accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) run(async () => change({photo: await resize(file)}));
+          }}/>
+      </label>
+    </div>
+    <button type="button" disabled={busy} aria-label={'Retirer la couleur ' + (index + 1)} onClick={remove}><X size={17}/></button>
+  </div>;
+}
+
 function Editor({item, adding, busy, run, saved}: {
   item: ProductCard; adding: boolean; busy: boolean; run: (action: () => Promise<void>) => void; saved: () => Promise<void>
 }) {
   const [photo, setPhoto] = useState<Blob | null>();
   const [preview, setPreview] = useState('');
   const [text, setText] = useState(item.description);
+  const nextColor = useRef(0);
+  const [colors, setColors] = useState<ColorDraft[]>(() => (item.colors || []).map(c => ({ ...c, key: c.id })));
+  const addColor = () => {
+    const key = --nextColor.current;
+    setColors(prev => [...prev, {key, label: ''}]);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.wc-color-edit:last-of-type input:not([type=file]), .wc-color-edit:last-of-type select')?.focus());
+  };
   useEffect(() => {
     if (!photo) return;
     const url = URL.createObjectURL(photo);
@@ -115,6 +166,13 @@ function Editor({item, adding, busy, run, saved}: {
       data.append('version', String(item.version));
       if (photo) data.append('photo', photo, 'catalogue.jpg');
       if (photo === null) data.append('remove', 'true');
+      if (colors.length || item.colors?.length) {
+        const labels = colors.map(c => c.label.trim().replace(/\s+/g,' ').normalize('NFC').toLocaleLowerCase('fr'));
+        if (labels.includes('') || new Set(labels).size !== labels.length) throw Error('Indiquez un nom distinct pour chaque couleur.');
+        if (colors.some(c => !c.id && !c.photo)) throw Error('Ajoutez une photo pour chaque couleur.');
+        data.append('colors', JSON.stringify(colors.map(c => ({ id: c.id, label: c.label, upload: !!c.photo }))));
+        for (const c of colors) if (c.photo) data.append('colorPhoto', c.photo, 'couleur.jpg');
+      }
       const url = base + '/catalog/' + item.id;
       if (adding) await api.postForm(url, data, {timeout: 30000});
       else await api.putForm(url, data, {timeout: 30000});
@@ -124,7 +182,7 @@ function Editor({item, adding, busy, run, saved}: {
     <strong>{item.name} · {formatCurrency(item.price)}</strong>
     <div className="wc-media">
       {photo ? <img src={preview} alt="Aperçu de la photo"/> : item.hasPhoto && photo !== null && <CardPhoto item={item}/>}
-      <label className="wc-button"><ImagePlus size={16}/>Choisir une photo
+      <label className="wc-button"><ImagePlus size={16}/>Photo générale (facultative)
         <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy}
           onChange={e => {
             const file = e.target.files?.[0];
@@ -134,12 +192,21 @@ function Editor({item, adding, busy, run, saved}: {
       </label>
       {(photo || (item.hasPhoto && photo !== null)) && <button type="button" disabled={busy} onClick={() => setPhoto(null)}>Retirer</button>}
     </div>
+    <fieldset className="wc-color-editor">
+      <legend>Couleurs et photos</legend>
+      <small>Une photo par couleur. Ces choix restent propres à WhatsApp.</small>
+      {colors.map((row, index) => <ColorEditor key={row.key} {...{item, row, index, busy, run}}
+        change={fields => setColors(prev => prev.map(c => c.key === row.key ? {...c, ...fields} : c))}
+        remove={() => setColors(prev => prev.filter(c => c.key !== row.key))}/>)}
+      <button type="button" className="wc-button" disabled={busy || colors.length >= 20} onClick={addColor}>
+        <Plus size={16}/>Ajouter une couleur</button>
+    </fieldset>
     <label>Texte envoyé au client
       <textarea className="input" rows={4} maxLength={800} value={text} onChange={e => setText(e.target.value)}
         placeholder="Décrivez le produit en quelques mots…"/>
     </label>
     <small>Le nom et le prix sont ajoutés automatiquement. Cette fiche est commune à toute l’équipe.</small>
-    <button className="btn btn-primary" disabled={busy}>{adding ? 'Ajouter au catalogue' : 'Enregistrer la fiche'}</button>
+    <button type="submit" className="btn btn-primary" disabled={busy}>{adding ? 'Ajouter au catalogue' : 'Enregistrer la fiche'}</button>
   </form>;
 }
 
@@ -154,6 +221,7 @@ export function CommerceDialog({view, thread, customer, last, close}: {
   const [adding, add] = useState(false);
   const [notice, notify] = useState('');
   const [selected, select] = useState<ProductCard>();
+  const [color, pick] = useState<CardColor>();
   const [editing, edit] = useState(false);
   const [busy, wait] = useState(false);
   const [error, report] = useState('');
@@ -176,12 +244,13 @@ export function CommerceDialog({view, thread, customer, last, close}: {
     wait(true); report('');
     try { await action(); }
     catch (err) {
+      if (dialog.current) dialog.current.scrollTop = 0;
       report(isAxiosError(err) ? err.response?.data?.error || 'Action non confirmée. Vérifiez avant de réessayer.'
         : err instanceof Error ? err.message : 'Action impossible.');
     } finally { wait(false); }
   };
   const choose = (p?: ProductCard) => {
-    select(p); edit(!!p && adding); report(''); notify(''); setReady(false);
+    select(p); pick(undefined); edit(!!p && adding); report(''); notify(''); setReady(false);
     if (dialog.current) dialog.current.scrollTop = 0;
   };
   const reload = async () => {
@@ -203,15 +272,17 @@ export function CommerceDialog({view, thread, customer, last, close}: {
   const order = (p: ProductCard) => run(async () => {
     const fresh = (await reload()).find(x => x.id === p.id);
     if (!fresh || productKey(p) !== productKey(fresh)) throw Error('Produit modifié. Revenez au catalogue et vérifiez la fiche.');
+    if (color && !fresh.colors?.some(c => c.id === color.id && c.label === color.label)) throw Error('Cette couleur a changé. Rouvrez la fiche.');
     show('create');
   });
+  const sendKey = (p: ProductCard) => productKey(p) + '-' + (color?.id || 0);
   const send = (p: ProductCard) => run(async () => {
-    if (!thread || !reference || uncertain || sent.has(productKey(p))) return;
+    if (!thread || !reference || uncertain || sent.has(sendKey(p))) return;
     try {
       const {data} = await api.post<{entryId: number}>(base + '/threads/' + thread.id + '/reply/product',
-        {productId: p.id, price: p.price, version: p.version, name: p.name, lastId: reference}, {timeout: 60000});
+        {productId: p.id, price: p.price, version: p.version, name: p.name, lastId: reference, colorId: color?.id}, {timeout: 60000});
       setReference(data.entryId);
-      setSent(prev => new Set(prev).add(productKey(p)));
+      setSent(prev => new Set(prev).add(sendKey(p)));
     } catch (err) {
       setUncertain(true);
       throw err;
@@ -224,7 +295,9 @@ export function CommerceDialog({view, thread, customer, last, close}: {
   const needle = normalize(query.trim());
   const items = catalog.data?.filter(p => normalize(p.name + ' ' + p.code).includes(needle)) || [];
   const creating = screen === 'create' && thread;
-  const done = selected && sent.has(productKey(selected));
+  const done = selected && sent.has(sendKey(selected));
+  const needsColor = !!selected?.colors?.length && !color;
+  const hasPhoto = selected?.hasPhoto || !!color;
   const changed = reference !== last;
   const title = creating ? 'Créer une commande' : screen === 'orders' ? 'Commandes du client' :
     adding ? 'Ajouter un produit' : editing ? 'Modifier la fiche' : selected ? 'Fiche produit' : 'Catalogue';
@@ -236,7 +309,7 @@ export function CommerceDialog({view, thread, customer, last, close}: {
       else close();
     }} onClick={e => { if (e.target === dialog.current && !busy && !creating && !editing) close(); }}>
     {creating ? <CreateOrderModal onClose={close} conversation={{threadId: thread.id, name: thread.name,
-      phone: customer?.phone || thread.phone, productId: selected?.id}}/> :
+      phone: customer?.phone || thread.phone, productId: selected?.id, couleur: color?.label}}/> :
     <div className="wc-body">
       <div className="wc-title">
         {(selected || adding) && <button disabled={busy} aria-label={adding && selected ? 'Retour aux produits' : editing ? 'Retour à la fiche' : 'Retour au catalogue'}
@@ -263,7 +336,8 @@ export function CommerceDialog({view, thread, customer, last, close}: {
             catalog.isLoading ? <p>Chargement du catalogue…</p> : !items.length ?
             <p>{query ? 'Aucun résultat pour cette recherche.' : adding ? 'Aucun autre produit actif à ajouter.' : 'Aucun produit dans le catalogue WhatsApp.'}</p> :
             items.map(p => <button key={productKey(p)} className="wc-row" onClick={() => choose(p)}>
-              <CardPhoto item={p}/><span><strong>{p.name}</strong><small>{p.code}</small></span>
+              <CardPhoto item={p} colorId={p.hasPhoto ? undefined : p.colors?.[0]?.id}/>
+              <span><strong>{p.name}</strong><small>{p.code}{!!p.colors?.length && ' · ' + p.colors.map(c => c.label).join(', ')}</small></span>
               <b>{formatCurrency(p.price)}</b><ChevronRight size={16}/>
             </button>)}
         </div>
@@ -278,11 +352,21 @@ export function CommerceDialog({view, thread, customer, last, close}: {
         choose(items.find(p => p.id === selected.id));
         notify('Fiche enregistrée.');
       }}/> : <>
+        {!!selected.colors?.length && <fieldset className="wc-colors">
+          <legend>Choisir une couleur</legend>
+          {selected.colors.map(c => <button type="button" key={c.id} aria-pressed={color?.id === c.id}
+            disabled={busy} onClick={() => {
+              if (color?.id !== c.id) { setReady(false); pick(c); }
+            }}>
+            <CardPhoto item={selected} colorId={c.id}/><span>{c.label}</span>
+            {color?.id === c.id && <Check size={14}/>}
+          </button>)}
+        </fieldset>}
         <div className="wc-preview"><div>
-          {selected.hasPhoto && <CardPhoto key={productKey(selected)} item={selected} ready={setReady}/>}
-          <p dir="auto">{selected.message}</p>
+          {hasPhoto && <CardPhoto key={sendKey(selected)} item={selected} colorId={color?.id} ready={setReady}/>}
+          <p dir="auto">{selected.message}{color && '\nCouleur — ' + color.label}</p>
         </div></div>
-        <div className="wc-info"><small>{selected.hasPhoto ? 'Photo et message' : 'Message sans photo'} · Réf. interne {selected.code}</small>
+        <div className="wc-info"><small>{needsColor ? 'Sélectionnez une couleur' : hasPhoto ? 'Photo et message' : 'Message sans photo'} · Réf. interne {selected.code}</small>
           {admin && <button type="button" className="wc-button" disabled={busy} onClick={() => { edit(true); report(''); }}>
             <Pencil size={15}/>Modifier</button>}</div>
         {admin && <button type="button" className="text-sm font-semibold text-rose-700" disabled={busy}
@@ -292,10 +376,10 @@ export function CommerceDialog({view, thread, customer, last, close}: {
           {!busy && !done && (uncertain || changed) && <p className="wc-error" role="alert">Fermez le catalogue et vérifiez la conversation avant de continuer.</p>}
           <div className="wc-actions">
             {!done && <button className="btn btn-primary"
-              disabled={busy || !reference || changed || uncertain || selected.price <= 0 || (selected.hasPhoto && !ready)}
+              disabled={busy || needsColor || !reference || changed || uncertain || selected.price <= 0 || (hasPhoto && !ready)}
               onClick={() => send(selected)}><Send size={16}/>Envoyer la fiche</button>}
             <button className={done ? 'btn btn-primary' : 'btn btn-secondary'}
-              disabled={busy} onClick={() => order(selected)}><Plus size={16}/>Créer une commande</button>
+              disabled={busy || needsColor} onClick={() => order(selected)}><Plus size={16}/>Créer une commande</button>
           </div>
         </>}
       </>}

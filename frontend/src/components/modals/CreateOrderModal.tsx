@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { X, Package, User, Phone, MapPin, ShoppingCart, Plus, Trash2 } from 'lucide-react';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
-import { ordersApi, productsApi } from '@/lib/api';
+import { api, ordersApi, productsApi } from '@/lib/api';
 import { priceArticles, type DraftLine } from '@/utils/orderArticles';
 import { formatCurrency } from '@/utils/statusHelpers';
 import { OrderOptions } from '@/components/ProductOptions';
@@ -11,7 +11,7 @@ import type { Product } from '@/types';
 
 interface CreateOrderModalProps {
   onClose: () => void;
-  conversation?: { threadId: number; name?: string | null; phone?: string | null; productId?: number };
+  conversation?: { threadId: number; name?: string | null; phone?: string | null; productId?: number; couleur?: string };
 }
 
 interface OrderFormData {
@@ -34,13 +34,17 @@ export default function CreateOrderModal({ onClose, conversation }: CreateOrderM
 
   // Récupérer la liste des produits
   const { data: productsData, isLoading, isError, refetch } = useQuery({
-    queryKey: ['products', 'manual-order'],
-    queryFn: () => productsApi.getAll({ actif: true }),
+    queryKey: ['products', conversation ? 'whatsapp-order' : 'manual-order'],
+    queryFn: async () => conversation
+      ? (await api.get('/whatsapp/web/catalog/order-products')).data
+      : productsApi.getAll({ actif: true }),
   });
 
   const products: Product[] = productsData?.products || [];
   const nextKey = useRef(1);
-  const [draft, setDraft] = useState<(DraftLine & { key: number })[]>([{ key: 0, productId: conversation?.productId || 0, quantite: 1 }]);
+  const [draft, setDraft] = useState<(DraftLine & { key: number })[]>([{
+    key: 0, productId: conversation?.productId || 0, quantite: 1, couleur: conversation?.couleur
+  }]);
   const { lines, total, units, grouped, complete } = priceArticles(products, draft);
 
   const change = (key: number, fields: DraftLine) => {

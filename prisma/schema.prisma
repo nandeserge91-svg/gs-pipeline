@@ -891,8 +891,22 @@ model WebInboxCard {
   photo       Bytes?
   mime        String? @db.VarChar(20)
   version     Int     @default(1)
+  colors      WebInboxColor[]
 
   @@map("web_inbox_cards")
+}
+
+// Déclinaisons propres au catalogue WhatsApp. Une seule référence de stock.
+model WebInboxColor {
+  id        Int          @id @default(autoincrement())
+  productId Int
+  card      WebInboxCard @relation(fields: [productId], references: [productId], onDelete: Cascade)
+  label     String       @db.VarChar(50)
+  photo     Bytes
+  mime      String       @db.VarChar(20)
+
+  @@index([productId, id])
+  @@map("web_inbox_colors")
 }
 
 // Conserver le lien même si le client donne un autre numéro pour la livraison.

@@ -47,6 +47,31 @@ test('Toute ligne incomplète, inexacte ou indisponible invalide la commande ent
   }
 });
 
+test('Les couleurs WhatsApp enrichissent la commande sans convertir le produit simple ni créer de stocks', async () => {
+  const source = {id: 11, nom: 'Comble Fente', prixUnitaire: 5900, prix2: 9900, couleurs: [],
+    inboxCard: {published: true, colors: ['Noir','Marron','Beige'].map(label => ({label}))}};
+  const local = {product: {findMany: async () => [source]}};
+  const article = {productId: 11, quantite: 1};
+  const wa = {whatsapp:true};
+  const beige = {...article, couleur:'beige'};
+  assert.equal((await manualArticles(local,[article])).couleur,null);
+  await assert.rejects(manualArticles(local,[beige]),ProductOptionError);
+  await assert.rejects(manualArticles(local,[article],wa),ProductOptionError);
+  await assert.rejects(manualArticles(local,[{...article,couleur:'Rouge'}],wa),ProductOptionError);
+  const order = await manualArticles(local,[beige,{...article,couleur:'Noir'}],wa);
+  assert.deepEqual(order.articles.map(a => a.couleur),['Beige','Noir']);
+  assert.equal(order.montant,9900);
+  assert.equal(orderProducts(order).length,1);
+  assert.deepEqual(source.couleurs,[]);
+  source.inboxCard.published = false;
+  await assert.rejects(manualArticles(local,[beige],wa),ProductOptionError);
+  assert.equal((await manualArticles(local,[article],wa)).couleur,null);
+  source.inboxCard.published = true;
+  source.couleurs = ['Bleu'];
+  await assert.rejects(manualArticles(local,[beige],wa),ProductOptionError);
+  assert.equal((await manualArticles(local,[{...article,couleur:'Bleu'}],wa)).couleur,'Bleu');
+});
+
 test('Le bilan additionne les unités sans recompter une commande pour une variante répétée', async () => {
   const multi = await manualArticles(db, [red, black, red, alarm]);
   const single = await manualArticles(db, [red]);

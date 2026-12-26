@@ -70,6 +70,49 @@
 .wc-actions .btn {display:inline-flex;align-items:center;gap:7px;flex:1 1 auto;justify-content:center;white-space:nowrap}
 .wc-editor label:not(.wc-button) {font-weight:700;gap:6px}
 .wc-editor textarea.input {resize:vertical;height:auto;font-weight:500}
+.wc-color-editor,.wc-colors {min-width:0}
+.wc-color-editor legend,.wc-colors legend {font-weight:800;margin-bottom:4px}
+.wc-color-editor {padding:10px 12px 12px;border:1px solid #d6e5e2;border-radius:14px}
+.wc-color-editor>small {display:block}
+.wc-color-editor>.wc-button {width:100%;margin-top:10px}
+.wc-color-edit {
+  display:grid;align-items:center;grid-template-columns:62px minmax(0,1fr) 28px;gap:10px;
+  border-top:1px solid #e4eceb;margin-top:10px;padding-top:10px
+}
+.wc-color-edit>img,.wc-color-edit>.wc-photo {width:62px;height:62px;border-radius:10px;object-fit:contain}
+.wc-color-edit>.wc-photo img,.wc-colors .wc-photo img {object-fit:contain;background:white}
+.wc-color-edit input:not([type=file]),.wc-color-edit select {
+  width:100%;font-size:14px;border:1px solid #c6d9d5;border-radius:8px;padding:6px 8px;
+  background:white;font-weight:650
+}
+.wc-color-edit input:not([type=file]):focus,.wc-color-edit select:focus {outline:2px solid #087876}
+.wc-color-edit .wc-button {margin-top:5px;padding:4px 7px;min-height:28px;font-size:11px}
+.wc-color-edit>button {display:grid;place-items:center;border-radius:9px;color:#a12d36;background:#fff1f1;height:30px}
+.wc-colors {display:flex;gap:8px;flex-wrap:wrap}
+.wc-colors button {
+  display:flex;align-items:center;gap:6px;min-height:50px;max-width:100%;padding:5px 9px 5px 5px;
+  border:1px solid #cadbd8;border-radius:12px;font-size:13px;font-weight:750;overflow-wrap:anywhere
+}
+.wc-colors button[aria-pressed=true] {border-color:#087876;box-shadow:0 0 0 1px #087876;background:#e7f8f1;color:#07675f}
+.wc-colors .wc-photo {width:42px;height:42px;border-radius:8px;flex-shrink:0}
+.wc-colors .wc-photo small {font-size:9px}
+.wc-colors button>svg {flex:none}
+.wc-colors + .wc-preview .wc-photo {width:100%;background:white}
+.wc-colors + .wc-preview img {width:100%;height:min(23dvh,210px);object-fit:contain}
+.wc-editor>button[type=submit],.wc-actions {
+  position:sticky;bottom:0;z-index:1;box-shadow:0 14px 0 14px white,0 -6px 12px #ffffffdb
+}
+.wc-actions {background:white;padding-block:6px}
+@media(max-width:500px) {
+  .wc-colors + .wc-preview {padding:9px}
+  .wc-colors + .wc-preview img {height:min(20dvh,166px)}
+  .wc-colors {gap:6px}
+  .wc-colors button {position:relative;flex-direction:column;flex:1 1 27%;padding:5px;font-size:12px}
+  .wc-colors button>svg {position:absolute;right:4px;top:4px}
+  .wc-color-edit input:not([type=file]),.wc-color-edit select {font-size:16px}
+  .wc-color-edit {gap:6px;grid-template-columns:52px minmax(0,1fr) 28px}
+  .wc-color-edit>img,.wc-color-edit>.wc-photo {height:52px;width:52px}
+}
 .wc-media img,.wc-media .wc-photo {width:80px;height:80px;border-radius:12px;object-fit:contain}
 .wc-media button {color:#a52638;font-weight:700}
 .wc-success {color:#07675f;font-size:14px}

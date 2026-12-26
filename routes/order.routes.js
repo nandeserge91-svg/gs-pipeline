@@ -396,7 +396,7 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
     const initialStatus = manual ? 'VALIDEE' : req.body.status || 'A_APPELER';
     let product;
     if (hasLines) {
-      product = await manualArticles(prisma, req.body.articles);
+      product = await manualArticles(prisma, req.body.articles, { whatsapp: !!link });
       if (req.body.montant != null && product.montant !== req.body.montant) {
         throw new ProductOptionError('Le tarif a changé. Vérifiez le nouveau total avant de confirmer.');
       }

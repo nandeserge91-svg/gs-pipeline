@@ -28,7 +28,23 @@ function articleName(line) {
 
 const positiveInt = value => Number.isInteger(value) && value > 0 && value <= 2147483647;
 
-export async function manualArticles(db, input) {
+const orderFields = { id: true, nom: true, couleurs: true, codesModele: true, tailles: true,
+  prixUnitaire: true, prix1: true, prix2: true, prix3: true };
+
+export const inboxOrderFields = { ...orderFields, code: true, inboxCard: { select: {
+  published: true, colors: { select: { label: true }, orderBy: { id: 'asc' } }
+} } };
+
+// Le produit d'origine reste intact. Seules les commandes liées à WhatsApp
+// peuvent employer la palette de la fiche lorsque le produit n'en a pas.
+export function inboxOrderProduct({inboxCard, ...product}) {
+  if (!product.couleurs?.length && inboxCard?.published) {
+    return { ...product, couleurs: inboxCard.colors.map(color => color.label) };
+  }
+  return product;
+}
+
+export async function manualArticles(db, input, { whatsapp = false } = {}) {
   if (!Array.isArray(input) || !input.length || input.length > 100) {
     throw new ProductOptionError('Indiquez de 1 à 100 articles.');
   }
@@ -44,10 +60,9 @@ export async function manualArticles(db, input) {
   }
   const products = await db.product.findMany({
     where: { id: { in: [...counts.keys()] }, actif: true },
-    select: { id: true, nom: true, couleurs: true, codesModele: true, tailles: true,
-      prixUnitaire: true, prix1: true, prix2: true, prix3: true }
+    select: whatsapp ? inboxOrderFields : orderFields
   });
-  const byId = new Map(products.map(product => [product.id, product]));
+  const byId = new Map(products.map(product => [product.id, whatsapp ? inboxOrderProduct(product) : product]));
   const articles = input.map((line, i) => {
     const { productId, quantite } = line;
     const product = byId.get(productId);
