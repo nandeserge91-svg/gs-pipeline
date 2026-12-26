@@ -176,6 +176,7 @@ model Order {
   smsLogs              SmsLog[]
   marketingReminders   MarketingReminder[]
   expressReminders     ExpressReminder[]
+  inboxLink            WebInboxOrder?
 
   @@map("orders")
   @@index([status])
@@ -356,6 +357,7 @@ model Product {
   stockMovements StockMovement[]
   orders         Order[]          @relation("ProductOrders")
   whatsappKnowledge WhatsAppProductKnowledge?
+  inboxCard         WebInboxCard?
   metaPixelLink  MetaPixelProduct?
 
   @@map("products")
@@ -872,10 +874,37 @@ model WebInboxThread {
   waiting   Boolean  @default(true)
   updatedAt DateTime @updatedAt
   entries   WebInboxEntry[]
+  orders    WebInboxOrder[]
 
   @@unique([account, chat])
   @@index([account, updatedAt])
   @@map("web_inbox_threads")
+}
+
+// Fiches à partager uniquement sur demande. Les photos ne sont pas chargées
+// avec les produits, les commandes ni les conversations ordinaires.
+model WebInboxCard {
+  productId   Int     @id
+  product     Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  published   Boolean @default(false)
+  description String  @default("") @db.VarChar(800)
+  photo       Bytes?
+  mime        String? @db.VarChar(20)
+  version     Int     @default(1)
+
+  @@map("web_inbox_cards")
+}
+
+// Conserver le lien même si le client donne un autre numéro pour la livraison.
+model WebInboxOrder {
+  orderId   Int            @id
+  order     Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  threadId  Int
+  thread    WebInboxThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  requestId String         @unique @db.Uuid
+
+  @@index([threadId])
+  @@map("web_inbox_orders")
 }
 
 model WebInboxEntry {

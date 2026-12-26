@@ -34,6 +34,7 @@ async function create(t, role, fields) {
   const records = [], stats = [];
   db.user = { findUnique: async () => ({ id: 12, actif: true, role }) };
   db.product = { findUnique: async () => product, findMany: async () => [product] };
+  db.webInboxThread = { findFirst: async ({where}) => where.account === 'test' && where.id === 9 ? {id:9} : null };
   const order = { create: async ({ data }) => { records.push(data); return data; } };
   db.order = order;
   db.$transaction = async fn => fn({ order, callStatistic: {
@@ -42,13 +43,34 @@ async function create(t, role, fields) {
   const token = jwt.sign({ userId: 12 }, process.env.JWT_SECRET, { expiresIn: '1m' });
   const response = await new Promise((resolve, reject) => {
     const req = { method: 'POST', url: '/', headers: { authorization: 'Bearer ' + token }, body: { ...client, ...fields } };
+    req.app = { locals: { webInbox: { state: 'ready', account: 'test' } } };
     const res = {
+      sendStatus(code) { resolve({code}); },
       status(code) { this.code = code; return this; },
       json(body) { resolve({ code: this.code, body }); }
     };
     router.handle(req, res, err => reject(err || new Error('POST commandes introuvable')));
   });
   return { ...response, records, stats };
+}
+
+test('Commande WhatsApp liée au bon fil et validée par son appelant', async t => {
+  const inboxLink = {threadId:9,requestId:randomUUID()};
+  const {code,records,stats} = await create(t,'APPELANT',{inboxLink,articles:[{productId:1,quantite:1}]});
+  assert.equal(code,201);
+  assert.deepEqual(records[0].inboxLink,{create:inboxLink});
+  assert.equal(records[0].status,'VALIDEE');
+  assert.equal(records[0].callerId,12);
+  assert.equal(stats.length,1);
+});
+
+for (const [role, threadId, expected] of [['GESTIONNAIRE',9,403],['ADMIN',10,409],['APPELANT',0,400]]) {
+  test('Lien de commande refusé sans écriture · '+role, async t => {
+    const inboxLink = {threadId,requestId:randomUUID()};
+    const {code,records,stats} = await create(t,role,{inboxLink,articles:[{productId:1,quantite:1}]});
+    assert.equal(code,expected);
+    assert.equal(records.length + stats.length,0);
+  });
 }
 
 test('Un panier manuel est validé et attribué à son appelant une seule fois', async t => {

@@ -71,6 +71,7 @@ app.use('/api/sms-templates', smsTemplatesRoutes); // 📝 Routes templates SMS
 app.use('/api/whatsapp/wasender', wasenderWebhookRoutes); // Statuts de livraison WaSenderAPI
 if (process.env.WHATSAPP_WEB_ENABLED !== 'false') {
   const { inbox, webInboxRoutes } = await import('./routes/web-inbox.routes.js');
+  app.locals.webInbox = inbox;
   const cloud = process.env.WA_CONTAINER === 'true';
   if (cloud) {
     try {

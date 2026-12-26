@@ -5,6 +5,7 @@ import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
 import { WebInbox, maxPhotoSize, publicEntry, validPhoto } from '../services/web-inbox.service.js';
 import { templateRoutes } from './web-inbox-templates.routes.js';
+import { catalogRoutes, customerOrders, prepareProduct } from './web-inbox-commerce.routes.js';
 
 export const inbox = new WebInbox(prisma);
 const admin = authorize('ADMIN');
@@ -36,6 +37,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
   }, auth, authorize('ADMIN', 'APPELANT'));
 
   router.use('/templates', templateRoutes(box));
+  router.use('/catalog', catalogRoutes(box));
   router.get('/status', (req, res) => res.json(box.status(req.user.role === 'ADMIN')));
   router.get('/changes', (req, res) => {
     const since = typeof req.query.since === 'string' ? req.query.since.slice(0, 80) : '';
@@ -174,5 +176,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
   }
   router.post('/threads/:id/reply', reply);
   router.post('/threads/:id/reply/photo', readPhoto, reply);
+  router.post('/threads/:id/reply/product', prepareProduct(box), reply);
+  router.get('/threads/:id/orders', customerOrders(box));
   return router;
 }

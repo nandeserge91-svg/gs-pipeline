@@ -157,6 +157,95 @@ function photoForm(lastId, text, bytes = png, type = 'image/png') {
   return data;
 }
 
+test('Catalogue sur inscription volontaire, sans stock, envoi contrôlé et retrait par l’administrateur', async t => {
+  const product = { id: 7, code: 'REVEIL-1', nom: 'Réveil', prixUnitaire: 7900, prix1: 5000,
+    stockActuel: -20, description: 'Note interne', inboxCard: null };
+  const box = new WebInbox({
+    product: {
+      findMany: async ({where}) => {
+        assert.equal(where.actif, true);
+        if (where.inboxCard?.published) return product.inboxCard?.published ? [product] : [];
+        return [product];
+      },
+      findFirst: async ({where}) => {
+        if (where.inboxCard?.published && !product.inboxCard?.published) return null;
+        return product;
+      }
+    },
+    webInboxCard: {
+      create: async ({data}) => { product.inboxCard = {...data,version:1}; },
+      updateMany: async ({where,data}) => {
+        const card = product.inboxCard;
+        if (where.version !== card.version || where.published !== card.published) return {count:0};
+        product.inboxCard = {...card,...data,version:card.version+1};
+        return {count:1};
+      }
+    }
+  });
+  const request = await serve(t, box);
+  const sent = [];
+  box.reply = async (...args) => { sent.push(args); return {code:200,entryId:34}; };
+  const form = (version, photo) => {
+    const data = new FormData();
+    data.append('version', String(version));
+    data.append('description', 'Modèle compact');
+    if (photo) data.append('photo',new Blob([photo], {type:'image/png'}), 'test.png');
+    return data;
+  };
+  const list = async () => (await (await request('/catalog')).json()).products;
+  assert.deepEqual(await list(), []);
+  assert.equal((await request('/catalog?add=true')).status,403);
+  assert.equal((await request('/catalog','LIVREUR')).status,403);
+  assert.equal((await request('/catalog/7','APPELANT',form(0))).status,403);
+  assert.equal((await request('/catalog/7','ADMIN',form(0,Buffer.from('invalide')))).status,415);
+  assert.equal((await request('/catalog/7','ADMIN',form(0,png))).status,200);
+  const [card] = await list();
+  assert.equal(card.price,5000);
+  assert.equal(card.hasPhoto,true);
+  assert.doesNotMatch(JSON.stringify(card),/stock|interne|base64/i);
+  assert.doesNotMatch(card.message,/REVEIL-1/);
+  box.state = 'ready';
+  box.account = account;
+  const send = (extra = {}) => request('/threads/9/reply/product','APPELANT',{
+    productId:7, lastId:33, version:card.version, name:card.name, price:card.price, text:'prix falsifié', ...extra
+  });
+  assert.equal((await send({price:10})).status,409);
+  assert.equal((await send({version:2})).status,409);
+  assert.equal((await send()).status,200);
+  assert.deepEqual(sent[0].slice(0,4), [account,9,33,card.message]);
+  assert.deepEqual(sent[0][5].bytes,png);
+  assert.equal((await request('/catalog/7','APPELANT',{version:1},'DELETE')).status,403);
+  assert.equal((await request('/catalog/7','ADMIN',{version:1},'DELETE')).status,200);
+  assert.deepEqual(await list(), []);
+  assert.equal((await send()).status,409);
+  assert.equal((await request('/catalog/7','ADMIN',form(2),'PUT')).status,409);
+  assert.equal(sent.length,1);
+});
+
+test('Un identifiant WhatsApp privé ne sert jamais de téléphone au client', async t => {
+  const thread = {chat:'12345678900@lid'};
+  const db = {
+    webInboxThread:{findFirst: async ({where}) => where.account === account && where.id===5 ? thread : null},
+    order:{findMany: async ({where}) => {
+      assert.equal(where.AND[0].OR[1].callerId,2);
+      assert.deepEqual(where.AND[1].OR[0],{inboxLink:{threadId:5}});
+      return [];
+    }}
+  };
+  const box = new WebInbox(db);
+  const request = await serve(t,box);
+  box.account = account;
+  box.state = 'ready';
+  const get = async () => (await (await request('/threads/5/orders')).json()).phone;
+  assert.equal(await get(),null);
+  box.client = {getContactLidAndPhone: async () => [{lid:'autre',pn:customer}]};
+  assert.equal(await get(),null);
+  box.client.getContactLidAndPhone = async () => [{lid:thread.chat,pn:customer}];
+  assert.equal(await get(),'+' + customer.split('@')[0]);
+  box.client = null;
+  assert.equal((await request('/threads/6/orders')).status,404);
+});
+
 test('Envoi de photo réservé aux conseillers, fichier unique et légende facultative', async t => {
   const client = new FakeClient();
   const box = new WebInbox(null, () => client);

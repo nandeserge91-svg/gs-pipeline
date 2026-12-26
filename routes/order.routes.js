@@ -376,6 +376,21 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
     console.log(`📞 Numéro nettoyé: ${req.body.clientTelephone} → ${cleanedPhone}`);
 
     const hasLines = req.body.articles !== undefined;
+    const link = req.body.inboxLink;
+    if (link !== undefined) {
+      if (!['ADMIN', 'APPELANT'].includes(req.user.role)) return res.sendStatus(403);
+      if (!hasLines || !Number.isSafeInteger(link?.threadId) || link.threadId < 1 || link.threadId > 2147483647
+        || typeof link.requestId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(link.requestId)) {
+        return res.status(400).json({ error: 'Référence de conversation invalide.' });
+      }
+      const box = req.app.locals.webInbox;
+      const account = box?.account;
+      if (!account || box.state !== 'ready' || !await prisma.webInboxThread.findFirst({
+        where: { id: link.threadId, account }, select: { id: true }
+      }) || account !== box.account || box.state !== 'ready') {
+        return res.status(409).json({ error: 'Conversation indisponible. Vérifiez la connexion WhatsApp.' });
+      }
+    }
     // Les anciens formulaires peuvent encore envoyer A_APPELER ou omettre la source.
     const manual = hasLines || !req.body.sourcePage || req.body.sourcePage === 'CREATION_MANUELLE';
     const initialStatus = manual ? 'VALIDEE' : req.body.status || 'A_APPELER';
@@ -408,6 +423,7 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
       status: initialStatus,
       ...(manual && { validatedAt: now }),
       ...(validatedByCaller && { callerId: req.user.id, calledAt: now }),
+      ...(link && { inboxLink: { create: { threadId: link.threadId, requestId: link.requestId } } }),
       statusHistory: { create: {
         newStatus: initialStatus,
         changedBy: req.user.id,
@@ -449,6 +465,9 @@ router.post('/', authorize('ADMIN', 'GESTIONNAIRE', 'APPELANT'), [
 
     res.status(201).json({ order, message: manual ? 'Commande créée et validée.' : 'Commande créée avec succès.' });
   } catch (error) {
+    if (req.body.inboxLink && error.code === 'P2002') {
+      return res.status(409).json({ error: 'Cette commande a déjà été enregistrée. Vérifiez les commandes liées.' });
+    }
     if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
     console.error('Erreur création commande:', error);
     res.status(500).json({ error: 'Erreur lors de la création de la commande.' });

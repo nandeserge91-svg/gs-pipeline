@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, AlertCircle, ImagePlus, Loader2, MessageCircle, MessagesSquare,
-  MonitorSmartphone, Power, QrCode, Search, Send, ShieldCheck, Smartphone, X, Zap } from 'lucide-react';
+  MonitorSmartphone, Plus, Power, QrCode, Search, Send, ShieldCheck, ShoppingBag, Smartphone, X, Zap } from 'lucide-react';
 import { QuickPicker, TemplateManager } from './WhatsAppReplies';
+import { CatalogManager, CommerceDialog, useCustomer, type ShopView } from './WhatsAppCommerce';
 import { WhatsAppVoice } from './WhatsAppVoice';
 import { WhatsAppPhoto } from './WhatsAppPhoto';
 import { useInboxChanges } from './useInboxChanges';
@@ -66,11 +67,27 @@ export function WhatsAppShortcut() {
     if (!open) return;
     const escape = (event: KeyboardEvent) => {
       const focus = document.activeElement;
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog:modal')) return;
       if (focus === document.body || focus === launcher.current || dialog.current?.contains(focus)) dismiss();
     };
+    // Attendre le clic complet. Un glissement commencé dans le fil, le bouton
+    // flottant ou une fenêtre de commande ne doit jamais réduire la bulle.
+    const inside = (e: Event) => e.target instanceof Element &&
+      (dialog.current?.contains(e.target) || launcher.current?.contains(e.target) || e.target.closest('dialog,[aria-modal="true"]'));
+    let beganInside = false;
+    const start = (e: PointerEvent) => { beganInside = !!inside(e); };
+    const outside = (e: MouseEvent) => {
+      if (e.button !== 0 || inside(e) || (e.detail && beganInside) || document.querySelector('dialog:modal')) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', start, true);
+    document.addEventListener('click', outside, true);
     document.addEventListener('keydown', escape);
-    return () => document.removeEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', start, true);
+      document.removeEventListener('click', outside, true);
+      document.removeEventListener('keydown', escape);
+    };
   }, [open]);
   useEffect(() => {
     if (!open) return;
@@ -133,7 +150,7 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
     <header className="wa-top">
       <div><h1>WhatsApp</h1><p>Messagerie partagée {data?.number && ' · ' + data.number}</p></div>
       <div className="wa-status">
-        {!dismiss && admin && <TemplateManager/>}
+        {!dismiss && admin && <><CatalogManager/><TemplateManager/></>}
         <span className={ready ? 'online' : ''}>{status.isError ? 'Hors ligne' : data ? states[data.state] : 'Vérification…'}</span>
         {dismiss && <button type="button" className="wa-icon" onClick={dismiss} aria-label="Réduire WhatsApp" title="Réduire"><X size={20}/></button>}
         {!dismiss && ready && admin && <button className="wa-icon" title="Dissocier le téléphone" aria-label="Dissocier le téléphone"
@@ -250,6 +267,9 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     return () => { urls.forEach(src => URL.revokeObjectURL(src)); urls.clear(); };
   }, []);
   const [picker, setPicker] = useState<number>();
+  const [shop, setShop] = useState<ShopView>();
+  const customer = useCustomer(thread.id, active);
+  const contact = customer.data?.phone || thread.phone;
   const [enlarged, setEnlarged] = useState<number>();
   const [basedOn, setBasedOn] = useState<number>();
   const [limit, setLimit] = useState(60);
@@ -272,12 +292,12 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
   const reported = useRef(new Set<number>());
   useEffect(() => {
     const log = panel.current;
-    if (!active || picker || enlarged || !log || !unread || !last) return;
+    if (!active || picker || enlarged || shop || !log || !unread || !last) return;
     const visible = new Set<HTMLElement>();
     let timer: number | undefined;
     let disposed = false;
     const report = async () => {
-      if (disposed || document.hidden || !document.hasFocus()) return;
+      if (disposed || document.hidden || !document.hasFocus() || document.querySelector('dialog:modal')) return;
       const ids = [...visible].filter(el => !el.querySelector('.wa-photo:not(.loaded), .wa-voice:not(.listened)'))
         .map(el => Number(el.dataset.incoming)).filter(id => !reported.current.has(id));
       if (!ids.length) return;
@@ -305,6 +325,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     for (const el of log.querySelectorAll<HTMLElement>('[data-incoming]')) observer.observe(el);
     log.addEventListener('load', schedule, true);
     log.addEventListener('playing', schedule, true);
+    document.addEventListener('close', schedule, true);
     document.addEventListener('visibilitychange', schedule);
     window.addEventListener('focus', schedule);
     return () => {
@@ -312,11 +333,12 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
       observer.disconnect();
       log.removeEventListener('load', schedule, true);
       log.removeEventListener('playing', schedule, true);
+      document.removeEventListener('close', schedule, true);
       window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', schedule);
       window.removeEventListener('focus', schedule);
     };
-  }, [active, picker, enlarged, unread, last, url, cache, messages.length]);
+  }, [active, picker, enlarged, shop, unread, last, url, cache, messages.length]);
   const send = useMutation({
     retry: false, gcTime: 0,
     mutationFn: async () => {
@@ -396,9 +418,17 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
     if (picker && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPicker(undefined); input.current?.focus(); }
   }}>
     <header><button className="wa-icon wa-back" onClick={back} aria-label="Retour aux conversations"><ArrowLeft size={20}/></button>
-      <Avatar thread={thread}/><div><strong dir="auto">{label(thread)}</strong>
-        {thread.name && thread.phone && <small>{thread.phone}</small>}</div>
+      <Avatar thread={thread}/><div className="wc-contact"><strong dir="auto">{thread.name || contact || label(thread)}</strong>
+        {thread.name && contact && <small>{contact}</small>}</div>
+      <button type="button" className="wc-new" disabled={send.isPending || (!thread.phone && customer.isLoading)}
+        onClick={() => setShop('create')}><Plus size={16}/>Commande</button>
     </header>
+    {!!customer.data?.orders.length && <button className="wc-related" onClick={() => setShop('orders')}>
+      <ShoppingBag size={14}/>{customer.data.orders.length}{customer.data.more ? '+' : ''} {customer.data.orders.length > 1 ? 'commandes liées' : 'commande liée'}
+    </button>}
+    {customer.isError && <button className="wc-related" onClick={() => customer.refetch()}>Historique des commandes indisponible · Réessayer</button>}
+    {shop && <CommerceDialog view={shop} thread={thread} customer={customer.data} last={history.isError ? undefined : last}
+      close={() => setShop(undefined)}/>}
     <div className="wa-log" ref={panel} role="log" onScroll={e => {
       const el = e.currentTarget;
       nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
@@ -409,7 +439,7 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
         {(!i || date(m.sentAt) !== date(messages[i-1].sentAt)) && <div className="wa-date">{date(m.sentAt)}</div>}
         <article className={m.outgoing ? 'sent' : ''} data-incoming={m.outgoing ? undefined : m.id}>
           {m.outgoing && <b>{m.agentName || 'Téléphone'}</b>}
-          {m.voice && <WhatsAppVoice url={url + '/messages/' + m.id + '/voice'} active={active}/>}
+          {m.voice && <WhatsAppVoice url={url + '/messages/' + m.id + '/voice'} active={active && !shop}/>}
           {m.photo && <WhatsAppPhoto url={url + '/messages/' + m.id + '/photo'} active={active}
             caption={m.text} enlarged={enlarged === m.id} expand={open => setEnlarged(open ? m.id : undefined)}/>}
           {m.text && <p dir="auto">{m.text}</p>}<time>{time(m.sentAt)}{m.outgoing && <Check size={14}/>}</time>
@@ -446,6 +476,8 @@ function Chat({thread, back, active, unread}: {thread: Thread, back: () => void,
         e.target.value = '';
         attach(files);
       }}/>
+      <button type="button" className="wc-launch" disabled={!last || send.isPending || history.isError}
+        onClick={() => { setPicker(undefined); setShop('catalog'); }}><ShoppingBag size={15}/>Catalogue</button>
       <button className="wa-attach" type="button" disabled={!last || send.isPending || !!picker || photos.length >= maxPhotos}
         title="Jusqu’à 5 photos JPEG, PNG ou WebP · 8 Mo chacune · Compression automatique" aria-label="Joindre des photos"
         onClick={() => fileInput.current?.click()}><ImagePlus size={16}/>{attached ? photos.length + '/5' : 'Photos'}</button>

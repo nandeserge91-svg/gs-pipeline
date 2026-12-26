@@ -11,6 +11,7 @@ import type { Product } from '@/types';
 
 interface CreateOrderModalProps {
   onClose: () => void;
+  conversation?: { threadId: number; name?: string | null; phone?: string | null; productId?: number };
 }
 
 interface OrderFormData {
@@ -20,10 +21,11 @@ interface OrderFormData {
   sourcePage?: string;
 }
 
-export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
+export default function CreateOrderModal({ onClose, conversation }: CreateOrderModalProps) {
+  const [requestId] = useState(() => conversation ? crypto.randomUUID() : undefined);
   const [formData, setFormData] = useState<OrderFormData>({
-    clientNom: '',
-    clientTelephone: '',
+    clientNom: conversation?.name || '',
+    clientTelephone: conversation?.phone || '',
     clientVille: '',
     sourcePage: 'CREATION_MANUELLE',
   });
@@ -38,7 +40,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
 
   const products: Product[] = productsData?.products || [];
   const nextKey = useRef(1);
-  const [draft, setDraft] = useState<(DraftLine & { key: number })[]>([{ key: 0, productId: 0, quantite: 1 }]);
+  const [draft, setDraft] = useState<(DraftLine & { key: number })[]>([{ key: 0, productId: conversation?.productId || 0, quantite: 1 }]);
   const { lines, total, units, grouped, complete } = priceArticles(products, draft);
 
   const change = (key: number, fields: DraftLine) => {
@@ -56,8 +58,10 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
   };
 
   const mutation = useMutation({
+    retry: false,
     mutationFn: () => ordersApi.create({
       ...formData,
+      ...(conversation && { inboxLink: { threadId: conversation.threadId, requestId } }),
       // Les anciennes versions de l’API savent encore créer une commande simple.
       ...(lines.length === 1 && { ...lines[0].article, produitNom: lines[0].product?.nom }),
       articles: lines.map(line => line.article),
@@ -66,6 +70,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
     }),
     onSuccess: ({ order }) => {
       toast.success(order.status === 'VALIDEE' ? 'Commande créée et validée' : 'Commande créée');
+      if (conversation) queryClient.invalidateQueries({ queryKey: ['wa-orders', conversation.threadId] });
       for (const key of [
         'validated-orders', 'validated-orders-count', 'admin-orders', 'orders', 'recent-orders',
         'overview-stats', 'gestionnaire-overview', 'my-processed-orders', 'appelant-orders',
@@ -76,6 +81,7 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
       onClose();
     },
     onError: (error: any) => {
+      if (conversation) queryClient.invalidateQueries({ queryKey: ['wa-orders', conversation.threadId] });
       if (error.response?.status === 400) queryClient.invalidateQueries({queryKey: ['products']});
       toast.error(error.response?.data?.error || 'Erreur lors de la création de la commande');
     },
@@ -131,6 +137,9 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-col">
           <div className="min-h-0 space-y-5 overflow-y-auto overscroll-contain p-4 sm:px-6">
             {/* Section Client */}
+            {conversation && <p className="rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+              WhatsApp · {conversation.phone ? 'Vérifiez les coordonnées de livraison.' : 'Numéro non communiqué. Saisissez le téléphone du client.'}
+            </p>}
             <section className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
               <h3 className="col-span-full flex items-center gap-2 text-base font-bold">
                 <span className="grid h-8 w-8 place-items-center rounded-xl bg-[#a6e9cb]">
@@ -258,6 +267,9 @@ export default function CreateOrderModal({ onClose }: CreateOrderModalProps) {
           </div>
 
           <div className="shrink-0 border-t border-[#d7e3df] bg-[#f6fbf9] px-4 py-3 sm:px-6">
+            {conversation && mutation.isError && <p role="alert" className="mb-2 text-sm text-rose-700">
+              {mutation.error.response?.data?.error || 'Création non confirmée. Vérifiez les commandes liées.'}
+            </p>}
             <div aria-live="polite" className="mb-3 flex flex-wrap items-center justify-between gap-1 text-sm font-semibold">
               <span>{complete ? 'Total' : 'Sous-total'} · {units} unité{units > 1 ? 's' : ''}</span>
               <strong className="text-xl font-extrabold tabular-nums text-[#08675d]">{formatCurrency(total)}</strong>
