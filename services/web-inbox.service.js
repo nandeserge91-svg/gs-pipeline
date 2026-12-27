@@ -6,6 +6,20 @@ import { InboxAuth, InboxStore } from './web-inbox-store.js';
 import { InboxUpdates } from './inbox-updates.js';
 
 export const privateChat = /^\d{5,22}@(c\.us|lid)$/;
+// Les réponses humaines ont un agentId ou proviennent du téléphone (nom nul).
+// Conserver ce libellé pour identifier aussi les accueils déjà enregistrés.
+export const greetingAuthor = 'Accueil automatique';
+export const greetingText = `Bonjour et bienvenue ! 😊
+
+Pour passer votre commande rapidement, envoyez-nous ces 4 éléments 👇
+
+📸 Une capture d’écran du produit souhaité
+👤 Votre nom
+📞 Votre numéro de téléphone
+📍 Votre lieu de livraison (ville, commune et quartier)
+
+Merci ! Notre équipe vous recontactera pour confirmer votre commande.`;
+const automatic = Symbol('greeting');
 const media = {
   image: 'Photo', video: 'Vidéo', audio: 'Audio', ptt: 'Message vocal',
   document: 'Document', location: 'Localisation', sticker: 'Sticker',
@@ -77,25 +91,28 @@ export function parseEvent(msg) {
 // peuvent arriver dans n'importe quel ordre. Ne pas rouvrir un fil sur un doublon.
 export async function saveEvent(db, account, event, agent, onChange) {
   const { chat, name, entry } = event;
-  const attribution = agent ? { agentId: agent.id, agentName: [agent.prenom, agent.nom].join(' ') } : {};
+  const attribution = agent === automatic ? {agentId: null, agentName: greetingAuthor} :
+    agent ? { agentId: agent.id, agentName: [agent.prenom, agent.nom].join(' ') } : {};
   const result = await db.$transaction(async tx => {
     const where = { account_chat: { account, chat } };
     let thread = await tx.webInboxThread.findUnique({ where });
     if (!thread && entry.outgoing) return;
+    const first = !thread;
     if (!thread) thread = await tx.webInboxThread.create({ data: { account, chat, name } });
     const threadId = thread.id;
     const key = { threadId_remoteId: { threadId, remoteId: entry.remoteId } };
     const previous = await tx.webInboxEntry.findUnique({ where: key });
     if (previous) {
-      if (agent) await tx.webInboxEntry.update({ where: key, data: attribution });
-      return { id: previous.id, threadId, changed: Boolean(agent) };
+      const attribute = agent && agent !== automatic;
+      if (attribute) await tx.webInboxEntry.update({ where: key, data: attribution });
+      return { id: previous.id, threadId, changed: Boolean(attribute) };
     }
     const saved = await tx.webInboxEntry.create({ data: { threadId, ...entry, ...attribution }, select: { id: true } });
-    await tx.webInboxThread.update({ where, data: { name, waiting: !entry.outgoing } });
-    return { id: saved.id, threadId, changed: true };
+    if (agent !== automatic) await tx.webInboxThread.update({ where, data: { name, waiting: !entry.outgoing } });
+    return { id: saved.id, threadId, changed: true, first };
   });
   // Prévenir les écrans seulement après validation de la transaction.
-  if (result?.changed) onChange?.(result.threadId);
+  if (result?.changed) onChange?.(result.threadId, result.first);
   return result?.id;
 }
 
@@ -143,6 +160,20 @@ function createClient(store) {
   });
 }
 
+async function alternateChat(client, chat) {
+  if (!client.getContactLidAndPhone) return;
+  let timer;
+  try {
+    const [pair] = await Promise.race([
+      client.getContactLidAndPhone([chat]),
+      new Promise(resolve => { timer = setTimeout(() => resolve([]), 1500); })
+    ]);
+    if (pair?.pn === chat && /^\d{5,22}@lid$/.test(pair.lid)) return pair.lid;
+    if (pair?.lid === chat && /^\d{5,15}@c\.us$/.test(pair.pn)) return pair.pn;
+  } catch { /* Certains comptes ne communiquent pas leur numéro. */ }
+  finally { clearTimeout(timer); }
+}
+
 export class WebInbox {
   updates = new InboxUpdates();
 
@@ -153,10 +184,54 @@ export class WebInbox {
     this.updates.reset();
   }
 
-  record(account, event, agent) {
-    return saveEvent(this.db, account, event, agent, threadId => {
+  async record(account, event, agent, welcomeClient) {
+    let newThreadId;
+    const id = await saveEvent(this.db, account, event, agent, (threadId, first) => {
+      if (first) newThreadId = threadId;
       if (this.account === account && this.state === 'ready') this.updates.changed({ threadId });
     });
+    // Seule la transaction qui a créé le fil peut déclencher l'accueil.
+    // Attendre la validation du premier message et rester dans la file du client.
+    if (welcomeClient && newThreadId) await this.welcome(welcomeClient, account, event.chat, newThreadId);
+    return id;
+  }
+
+  async welcome(client, account, chat, threadId) {
+    const active = () => this.client === client && this.account === account && this.state === 'ready';
+    if (!active() || chat === account || !privateChat.test(chat)) return;
+    // Un même contact peut apparaître avec son numéro et un identifiant privé.
+    // L'autre identifiant ne sert qu'à rechercher un éventuel fil antérieur.
+    const alias = await alternateChat(client, chat);
+    if (alias === account) return;
+    if (alias) {
+      const previous = await this.db.webInboxThread.findUnique({
+        where: {account_chat: {account, chat: alias}}, select: {id: true}
+      });
+      if (previous && previous.id < threadId) return;
+    }
+    if (!active()) return;
+    const key = account + '/' + chat;
+    this.greetings.add(key);
+    let timeout;
+    try {
+      // Une confirmation absente ne doit pas bloquer les prochains messages
+      // du client. Ne jamais relancer automatiquement un envoi incertain.
+      const sent = await Promise.race([
+        client.sendMessage(chat, greetingText, {sendSeen: false, waitUntilMsgSent: true}),
+        new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(Error('Accueil non confirmé')), 15000);
+        })
+      ]);
+      if (!sent?.id?.id) throw Error('Accueil non confirmé');
+      const echo = parseEvent({fromMe: true, to: chat, type: 'chat', body: greetingText,
+        id: sent.id, timestamp: sent.timestamp});
+      await this.record(account, echo, automatic);
+      this.greetings.delete(key);
+    } finally {
+      clearTimeout(timeout);
+      // Un écho tardif reste identifié comme automatique après un délai dépassé.
+      if (this.greetings.has(key)) setTimeout(() => this.greetings.delete(key), 120000).unref();
+    }
   }
 
   constructor(db, factory = createClient) {
@@ -164,6 +239,7 @@ export class WebInbox {
     this.factory = factory;
     this.state = 'offline';
     this.tasks = new Map();
+    this.greetings = new Set();
   }
 
   enableCloud() {
@@ -228,6 +304,7 @@ export class WebInbox {
       this.qr = null;
       this.state = 'syncing';
     });
+    let readyAt;
     client.on('ready', () => {
       if (!current()) return;
       clearTimeout(watchdog);
@@ -235,6 +312,7 @@ export class WebInbox {
       const account = client.info?.wid?._serialized;
       if (!privateChat.test(account)) return fail();
       this.account = account;
+      readyAt = Math.floor(Date.now() / 1000);
       this.state = 'ready';
     });
     client.on('message_create', msg => {
@@ -242,7 +320,10 @@ export class WebInbox {
       const event = parseEvent(msg);
       if (!event || event.chat === this.account) return;
       const account = this.account;
-      this.run(event.chat, () => this.record(account, event))
+      // Ignorer les reprises d'historique, groupes, échos et messages du téléphone.
+      const incoming = !event.entry.outgoing && Number.isFinite(msg.timestamp) && msg.timestamp >= readyAt;
+      const echo = event.entry.outgoing && event.entry.text === greetingText && this.greetings.has(account + '/' + event.chat);
+      this.run(event.chat, () => this.record(account, event, echo ? automatic : undefined, incoming ? client : undefined))
         .catch(() => {
           if (!current() || this.warning) return;
           this.warning = true;

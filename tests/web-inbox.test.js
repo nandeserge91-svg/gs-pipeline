@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import express from 'express';
 import web from 'whatsapp-web.js';
-import { InboxClient, WebInbox, parseEvent, publicEntry } from '../services/web-inbox.service.js';
+import { InboxClient, WebInbox, greetingAuthor, greetingText, parseEvent, publicEntry } from '../services/web-inbox.service.js';
 import { webInboxRoutes } from '../routes/web-inbox.routes.js';
 import { InboxUpdates } from '../services/inbox-updates.js';
 import { readColors } from '../routes/web-inbox-commerce.routes.js';
@@ -452,6 +452,114 @@ test('Lecture privée des notes vocales, sans référence publique ni audio dans
   } };
   assert.equal((await request(url)).status, 404);
   assert.equal(client.sent.length, 0);
+});
+
+test('Accueil privé uniquement, aucune reprise de l’historique ni envoi sur une autre session', async t => {
+  const client = new FakeClient();
+  const box = new WebInbox(null, () => client);
+  t.after(() => box.stop());
+  const received = [];
+  box.record = async (owner, event, agent, source) => {
+    if (source) received.push([owner, event.chat]);
+  };
+  box.connect();
+  client.emit('ready');
+  const timestamp = Math.floor(Date.now()/1000);
+  for (const extra of [
+    {from:'123456789@g.us'}, {from:'status@broadcast'}, {from:account}, {fromMe:true,to:customer},
+    {broadcast:true}, {isStatus:true}, {isViewOnce:true}, {timestamp:1}, {timestamp:undefined},
+    {type:'notification_template'}, {type:'ptt',body:''}
+  ]) client.emit('message_create', {...sample, timestamp, ...extra});
+  await Promise.all(box.tasks.values());
+  assert.deepEqual(received, [[account, customer]]);
+  client.getContactLidAndPhone = async () => {
+    await box.stop();
+    return [];
+  };
+  await box.welcome(client, account, customer, 1);
+  assert.equal(client.sent.length, 0);
+});
+
+test('Un seul accueil au premier message, compteur et attente conservés jusqu’à une réponse humaine', {
+  skip: !process.env.TEST_LOCAL_INBOX
+}, async t => {
+  const { PrismaClient } = await import('@prisma/client');
+  const { readFileSync } = await import('node:fs');
+  const password = readFileSync('.af-local/pg-password','utf8').trim();
+  const db = new PrismaClient({datasources: {db:{url:'postgresql://aflocal:' + password + '@127.0.0.1:55483/postgres'}}});
+  const fixture = Date.now() + '@c.us';
+  const client = new FakeClient();
+  client.info = {wid:{_serialized:fixture}};
+  const box = new WebInbox(db, () => client);
+  t.after(async () => {
+    await db.webInboxThread.deleteMany({where:{account:fixture}});
+    await db.$disconnect();
+  });
+  const request = await serve(t, box);
+  const alias = '222222222222@lid';
+  client.getContactLidAndPhone = async ([id]) =>
+    [customer,alias].includes(id) ? [{pn:customer,lid:alias}] : [];
+  const send = client.sendMessage.bind(client);
+  let seen;
+  client.sendMessage = async (to, body, options) => {
+    seen = options.sendSeen;
+    return send(to, body, options);
+  };
+  const receive = (id, fields = {}) => client.emit('message_create',
+    {...sample, timestamp:Math.floor(Date.now()/1000), id:{id}, ...fields});
+  const drain = async () => { while (box.tasks.size) await Promise.all(box.tasks.values()); };
+  box.connect();
+  client.emit('ready');
+  receive('one', {type:'image',hasMedia:true,body:''});
+  receive('one', {type:'image',hasMedia:true,body:''});
+  receive('two');
+  await drain();
+  assert.deepEqual(client.sent, [{to:customer,body:greetingText}]);
+  assert.equal(seen,false);
+  assert.match(greetingText,/capture d’écran.*produit.*nom.*numéro de téléphone.*lieu de livraison/s);
+  const [thread] = (await (await request('/threads?waiting=true')).json()).threads;
+  const path = '/threads/' + thread.id;
+  const history = async () => (await (await request(path)).json()).messages;
+  const entries = await history();
+  assert.equal(entries.length,3);
+  assert.equal(entries[1].agentName, greetingAuthor);
+  assert.equal(entries[1].outgoing, true);
+  const unread = async () => (await (await request('/unread')).json()).total;
+  assert.equal(await unread(),2);
+  assert.equal((await request(path+'/reply',null,{text:'Bonjour !',lastId:entries[2].id})).status,200);
+  await drain();
+  assert.equal(await unread(),0);
+  assert.equal((await (await request('/threads?waiting=true')).json()).threads.length,0);
+  client.emit('ready');
+  receive('three');
+  receive('four',{from:alias});
+  receive('archived',{from:'22334455@c.us',timestamp:1});
+  await drain();
+  assert.equal(client.sent.length,2);
+  assert.equal((await history()).filter(m=>m.agentName===greetingAuthor).length,1);
+  const stranger = '1234567@c.us';
+  receive('other',{from:stranger});
+  await drain();
+  assert.deepEqual(client.sent.at(-1),{to:stranger,body:greetingText});
+  const other = (await (await request('/threads?waiting=true')).json()).threads.find(s=>s.phone==='+1234567');
+  assert.equal(other.last.agentName,greetingAuthor);
+  assert.equal((await (await request('/unread')).json()).byThread[other.id],1);
+  receive('manual',{fromMe:true,to:stranger,body:'Bonjour depuis le téléphone'});
+  await drain();
+  assert.equal((await (await request('/unread')).json()).byThread[other.id],undefined);
+  assert.equal(box.warning,false);
+  let attempts = 0;
+  client.sendMessage = async () => { attempts++; throw Error('Hors ligne'); };
+  receive('failed',{from:'99887766@c.us'});
+  receive('after-failure',{from:'99887766@c.us'});
+  await drain();
+  assert.equal(attempts,1);
+  const failed = (await (await request('/threads?waiting=true')).json()).threads.find(s=>s.phone==='+99887766');
+  assert.equal((await (await request('/unread')).json()).byThread[failed.id],2);
+  receive('late',{fromMe:true,to:'99887766@c.us',body:greetingText});
+  await drain();
+  assert.equal((await (await request('/unread')).json()).byThread[failed.id],2);
+  assert.equal(attempts,1);
 });
 
 test('Deux agents, une seule réponse, destinataire imposé et historique isolé', {

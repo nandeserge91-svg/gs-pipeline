@@ -3,7 +3,7 @@ import multer from 'multer';
 import { Prisma } from '@prisma/client';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
-import { WebInbox, maxPhotoSize, publicEntry, validPhoto } from '../services/web-inbox.service.js';
+import { WebInbox, greetingAuthor, maxPhotoSize, publicEntry, validPhoto } from '../services/web-inbox.service.js';
 import { templateRoutes } from './web-inbox-templates.routes.js';
 import { catalogRoutes, customerOrders, prepareProduct } from './web-inbox-commerce.routes.js';
 
@@ -58,6 +58,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
           AND e.id > COALESCE((
             SELECT MAX(r.id) FROM web_inbox_entries r
             WHERE r."threadId" = t.id AND r.outgoing
+              AND (r."agentId" IS NOT NULL OR r."agentName" IS DISTINCT FROM ${greetingAuthor})
           ), 0)
           AND NOT EXISTS (
             SELECT 1 FROM web_inbox_seen s WHERE s."entryId" = e.id AND s."userId" = ${req.user.id}
