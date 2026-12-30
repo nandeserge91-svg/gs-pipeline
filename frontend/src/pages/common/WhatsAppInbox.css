@@ -22,8 +22,14 @@
 .wa-status .online:before,.wa-row i {background:#109d76}
 .wa-icon {border-radius:12px;display:grid;place-items:center;height:38px;width:38px;background:white;border:1px solid var(--line)}
 .wa-icon:hover {background:#e0eeee}
+.wa-history {display:flex;align-items:center;gap:12px;margin-block:-6px;color:var(--muted);font-size:12px}
+.wa-history .btn {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:none;
+  min-height:35px;padding:6px 10px;font-size:13px;color:#07665e
+}
+.wa-history .partial {color:#90430a}
 .wa-pair,.wa-box,.wa-center {border:1px solid var(--line);border-radius:22px;overflow:hidden;background:white;box-shadow:0 8px 32px #183e3905}
-.wa-pair {display:grid;grid-template-columns:1.35fr 1fr;margin:auto;max-width:1060px;flex-shrink:0}
+.wa-pair {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);margin:auto;max-width:1060px;flex-shrink:0}
 .wa-guide {padding:clamp(26px,4vw,68px)}
 .wa-tag {color:var(--teal);font-size:11px;letter-spacing:.11em;font-weight:850;gap:7px;margin-bottom:16px}
 .wa-guide h2 {font-size:clamp(25px,2.3vw,36px);line-height:1.18;max-width:380px}
@@ -36,6 +42,7 @@
 .wa-scan {background-color:#e6f5ef;background-image:radial-gradient(#b7dbcd 0.65px, transparent 0.8px);background-size:16px 16px}
 .wa-scan p,.wa-center p {max-width:300px;line-height:1.6;font-size:13px}
 .wa-scan img,.wa-art {border-radius:20px;box-shadow:0 10px 32px #20414612}
+.wa-scan img {width:min(100%,280px);height:auto;aspect-ratio:1;object-fit:contain;background:white}
 .wa-art {color:var(--teal);padding:28px;background:#fff;outline:8px solid #ffffff59;margin-bottom:16px}
 .wa-scan .btn {padding:13px 24px}
 .wa-center {flex:1;min-height:280px}
@@ -115,8 +122,16 @@
   .wa {height:calc(100dvh - 100px);gap:14px}
 }
 @media(max-width:740px) {
-  .wa-pair {display:flex;flex-direction:column;width:100%}
-  .wa-guide,.wa-scan {padding:22px}
+  .wa-pair {display:flex;flex-direction:column;width:100%;margin:0 auto}
+  .wa-scan {order:-1;padding:16px;gap:10px}
+  .wa-scan img {width:min(100%,280px,max(175px,39dvh))}
+  .wa-art {padding:15px;margin-bottom:3px}
+  .wa-art svg {width:55px;height:55px}
+  .wa-scan .btn {padding:9px 18px}
+  .wa-guide {padding:22px}
+  .wa-history {margin-block:-4px;gap:8px}
+  .wa-history .btn {font-size:12px;padding:6px 8px}
+  .wa-history p {font-size:11px;line-height:1.35}
   .wa-guide ol {gap:14px;margin:20px 0}
   .wa-status {gap:5px}
   .wa-status>span {font-size:11px;padding:7px 9px}
@@ -128,6 +143,9 @@
   .wa-chat header,.wa-chat form {padding:10px;gap:8px}
   .wa-chat textarea {font-size:16px}
   .wa-log article {max-width:90%}
+}
+@media(max-width:360px) {
+  .wa-history {flex-wrap:wrap;gap:4px}
 }
 
 /* Accès rapide depuis les pages de travail */

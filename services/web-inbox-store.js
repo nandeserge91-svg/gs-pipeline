@@ -43,6 +43,20 @@ export class InboxStore {
 // Ne pas laisser un échec de sauvegarde asynchrone arrêter le serveur de commandes.
 // Attendre la fin d'une écriture en cours avant la dissociation.
 export class InboxAuth extends web.RemoteAuth {
+  async extractRemoteSession() {
+    try {
+      await super.extractRemoteSession();
+    } catch {
+      // Archive illisible : repartir avec un profil de conteneur vide pour
+      // présenter le QR. Conserver la sauvegarde distante jusqu'au nouvel appairage.
+      this.client.emit('inbox_restore_error');
+      const previous = this.store;
+      this.store = { sessionExists: async () => false };
+      try { await super.extractRemoteSession(); }
+      finally { this.store = previous; }
+    }
+  }
+
   async unCompressSession(path) {
     // Attendre l'écriture des fichiers, pas seulement la fin du flux d'entrée.
     try {
@@ -73,7 +87,13 @@ export class InboxAuth extends web.RemoteAuth {
     await super.destroy();
   }
 
+  // Le connecteur appelle disconnect() aussi sur un conflit de navigateur,
+  // avant même de transmettre le motif au gestionnaire de session.
   async disconnect() {
+    await this.destroy();
+  }
+
+  async logout() {
     await this.destroy();
     try {
       await super.disconnect();

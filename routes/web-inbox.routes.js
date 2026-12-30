@@ -3,7 +3,7 @@ import multer from 'multer';
 import { Prisma } from '@prisma/client';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
 import prisma from '../config/prisma.js';
-import { WebInbox, greetingAuthor, maxPhotoSize, publicEntry, validPhoto } from '../services/web-inbox.service.js';
+import { WebInbox, greetingAuthor, latestEntry, maxPhotoSize, publicEntry, validPhoto } from '../services/web-inbox.service.js';
 import { templateRoutes } from './web-inbox-templates.routes.js';
 import { catalogRoutes, customerOrders, prepareProduct } from './web-inbox-commerce.routes.js';
 
@@ -55,11 +55,12 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
         FROM web_inbox_threads t
         JOIN web_inbox_entries e ON e."threadId" = t.id
         WHERE t.account = ${account} AND t.waiting AND NOT e.outgoing
-          AND e.id > COALESCE((
-            SELECT MAX(r.id) FROM web_inbox_entries r
+          AND NOT EXISTS (
+            SELECT 1 FROM web_inbox_entries r
             WHERE r."threadId" = t.id AND r.outgoing
               AND (r."agentId" IS NOT NULL OR r."agentName" IS DISTINCT FROM ${greetingAuthor})
-          ), 0)
+              AND (r."sentAt",r.id) > (e."sentAt",e.id)
+          )
           AND NOT EXISTS (
             SELECT 1 FROM web_inbox_seen s WHERE s."entryId" = e.id AND s."userId" = ${req.user.id}
           )
@@ -79,6 +80,11 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       res.status(503).json({ error: 'Impossible de démarrer WhatsApp Web.' });
     }
   });
+  router.post('/cancel', admin, async (req, res) => {
+    if (box.state === 'ready') return res.status(409).json({error: 'Le téléphone est déjà connecté.'});
+    await box.stop();
+    res.json(box.status(true));
+  });
   router.post('/disconnect', admin, async (req, res) => {
     await box.stop(true);
     res.json(box.status(true));
@@ -88,6 +94,10 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
     if (!box.account || box.state !== 'ready') return res.status(503).json({ error: 'WhatsApp déconnecté.' });
     req.account = box.account;
     next();
+  });
+  router.post('/sync', admin, (req, res) => {
+    if (!box.synchronize()) return res.status(503).json({error: 'La synchronisation est indisponible.'});
+    res.status(202).json(box.status(true).history);
   });
   router.get('/threads', async (req, res) => {
     const q = String(req.query.q || '').trim().slice(0, 100);
@@ -103,7 +113,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
       const rows = await box.db.webInboxThread.findMany({
         where, orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }], take: limit + 1,
         select: { id: true, name: true, chat: true, waiting: true,
-          entries: { select: entryFields, orderBy: { id: 'desc' }, take: 1 } }
+          entries: { select: entryFields, orderBy: latestEntry, take: 1 } }
       });
       const threads = rows.slice(0, limit).map(({ chat, entries, ...thread }) => ({
         ...thread, phone: chat.endsWith('@c.us') ? '+' + chat.split('@')[0] : null,
@@ -119,7 +129,7 @@ export function webInboxRoutes(box = inbox, auth = authenticate) {
     try {
       const thread = await box.db.webInboxThread.findFirst({
         where: { id, account: req.account },
-        select: { entries: { select: entryFields, orderBy: { id: 'desc' }, take: limit + 1 } }
+        select: { entries: { select: entryFields, orderBy: latestEntry, take: limit + 1 } }
       });
       if (!thread) return res.sendStatus(404);
       res.json({ messages: thread.entries.slice(0, limit).reverse().map(publicEntry), more: thread.entries.length > limit });

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Check, ChevronDown, AlertCircle, ImagePlus, Loader2, MessageCircle, MessagesSquare,
-  MonitorSmartphone, Plus, Power, QrCode, Search, Send, ShieldCheck, ShoppingBag, Smartphone, X, Zap } from 'lucide-react';
+  MonitorSmartphone, Plus, Power, QrCode, RefreshCw, Search, Send, ShieldCheck, ShoppingBag, Smartphone, X, Zap } from 'lucide-react';
 import { QuickPicker, TemplateManager } from './WhatsAppReplies';
 import { CatalogManager, CommerceDialog, useCustomer, type ShopView } from './WhatsAppCommerce';
 import { WhatsAppVoice } from './WhatsAppVoice';
@@ -14,8 +14,20 @@ import { api } from '@/lib/api';
 import { useAuthStore } from '@/store/authStore';
 import './WhatsAppInbox.css';
 
+const connectionReasons = {
+  conflict: 'WhatsApp signale un conflit de session. Vérifiez les appareils connectés au téléphone avant de réessayer.',
+  expired: 'Le QR code a expiré. Relancez la connexion pour en obtenir un nouveau.',
+  timeout: 'Le délai de connexion est dépassé. Vérifiez la connexion du téléphone puis réessayez.',
+  auth: 'WhatsApp n’a pas validé la connexion. Vérifiez les appareils connectés au téléphone.',
+  browser: 'Le navigateur du serveur n’a pas pu ouvrir WhatsApp Web. Réessayez dans un instant.',
+  version: 'La version de WhatsApp Web est incompatible avec le connecteur. Une mise à jour est nécessaire.',
+  backup: 'La session sauvegardée n’a pas pu être restaurée. Relancez la connexion.',
+  disconnected: 'La session WhatsApp a été interrompue. Relancez la connexion.'
+};
+type HistorySync = { state: 'running'|'done'|'error', threads: number, messages: number, failed: number };
 type Status = { state: 'offline'|'starting'|'qr'|'syncing'|'ready'|'closing'|'error',
-  qr?: string, number?: string, warning?: boolean, backupError?: boolean };
+  qr?: string, number?: string, warning?: boolean, backupError?: boolean,
+  reason?: keyof typeof connectionReasons, history?: HistorySync };
 type Message = { id: number, text: string, photo?: boolean, voice?: boolean, outgoing: boolean, agentName: string | null, sentAt: string };
 type Thread = { id: number, name: string | null, phone: string | null, waiting: boolean, last: Message };
 const path = '/whatsapp/web';
@@ -27,6 +39,17 @@ const states = {
   offline: 'Déconnecté', starting: 'Connexion…', qr: 'QR code prêt', syncing: 'Synchronisation…',
   ready: 'Connecté', closing: 'Déconnexion…', error: 'Connexion interrompue'
 };
+const pairing = (state?: Status['state']) => state === 'starting' || state === 'qr' || state === 'syncing';
+function syncSummary(history?: HistorySync) {
+  if (!history) return 'Récupérer les conversations récentes du téléphone';
+  const {state, threads, messages, failed} = history;
+  const title = state === 'running' ? 'En cours' : state === 'error' ? 'Synchronisation interrompue' :
+    failed ? 'Synchronisation partielle' : 'Terminée';
+  if (state === 'error') return title + '. Réessayez dans quelques instants.';
+  return [title, threads + (threads === 1 ? ' conversation' : ' conversations'),
+    messages + (messages === 1 ? ' message ajouté' : ' messages ajoutés'),
+    failed ? failed + (failed === 1 ? ' conversation à vérifier' : ' conversations à vérifier') : ''].filter(Boolean).join(' · ');
+}
 const label = (t: Thread) => t.name || t.phone || 'Client ' + t.id;
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -131,12 +154,25 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
   const admin = useAuthStore(s => s.user?.role === 'ADMIN');
   const unread = useUnread(!dismiss);
   const cache = useQueryClient();
-  const status = useQuery({
+  const manager = active && admin && !dismiss;
+  const retryUntil = useRef(0);
+  const status = useQuery<Status>({
     queryKey: ['wa-status', admin], ...fresh, enabled: active,
+    // Le flux /changes reste prioritaire. Secours limité à l'association
+    // et au suivi d’une synchronisation sur la page de l’administrateur.
+    refetchInterval: ({state}) => {
+      const retrying = manager && Date.now() < retryUntil.current;
+      if (state.status === 'error') return retrying ? 3000 : 15000;
+      if (!manager) return false;
+      const current = state.data;
+      if (pairing(current?.state) || current?.state === 'closing' || (current?.state === 'error' && retrying)) return 3000;
+      return current?.state === 'ready' && current.history?.state === 'running' ? 5000 : false;
+    },
     queryFn: async ({ signal }) => (await api.get<Status>(path + '/status', { signal, timeout: 6000 })).data
   });
   const action = useMutation({
-    mutationFn: async (cmd: 'connect'|'disconnect') => {
+    mutationFn: async (cmd: 'connect'|'disconnect'|'cancel'|'sync') => {
+      retryUntil.current = Date.now() + 30000;
       await cache.cancelQueries({ queryKey: ['wa-status'] });
       await api.post(path + '/' + cmd);
     },
@@ -145,7 +181,8 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
   const data = status.data;
   const ready = data?.state === 'ready' && !status.isError;
   const busy = action.isPending || data?.state === 'closing';
-  const reset = () => action.mutate('disconnect');
+  const syncing = data?.history?.state === 'running' || (action.isPending && action.variables === 'sync');
+  const reason = data?.reason && connectionReasons[data.reason];
   return <div className="wa">
     <header className="wa-top">
       <div><h1>WhatsApp</h1><p>Messagerie partagée {data?.number && ' · ' + data.number}</p></div>
@@ -154,9 +191,17 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
         <span className={ready ? 'online' : ''}>{status.isError ? 'Hors ligne' : data ? states[data.state] : 'Vérification…'}</span>
         {dismiss && <button type="button" className="wa-icon" onClick={dismiss} aria-label="Réduire WhatsApp" title="Réduire"><X size={20}/></button>}
         {!dismiss && ready && admin && <button className="wa-icon" title="Dissocier le téléphone" aria-label="Dissocier le téléphone"
-          disabled={busy} onClick={() => window.confirm('Dissocier ce téléphone pour toute l’équipe ? L’historique sera conservé.') && reset()}><Power size={18}/></button>}
+          disabled={busy} onClick={() => window.confirm('Dissocier ce téléphone pour toute l’équipe ? L’historique sera conservé.') && action.mutate('disconnect')}><Power size={18}/></button>}
       </div>
     </header>
+    {manager && ready && <div className="wa-history">
+      <button className="btn btn-secondary" disabled={busy || syncing} onClick={() => action.mutate('sync')}>
+        <RefreshCw size={16} className={syncing ? 'animate-spin' : ''} aria-hidden="true"/>Synchroniser 7 jours
+      </button>
+      <p role="status" className={data.history?.state === 'error' || data.history?.failed ? 'partial' : ''}>
+        {action.isPending && action.variables === 'sync' ? 'Démarrage…' : syncSummary(data.history)}
+      </p>
+    </div>}
     {(action.isError || data?.warning) && <p role="alert" className="wa-error">{action.isError ? failure(action.error) : 'Un message n’a pas pu être enregistré. Vérifiez les échanges sur le téléphone.'}</p>}
     {data?.backupError && <p role="alert" className="wa-error">Sauvegarde de la connexion interrompue. Un nouveau scan pourra être nécessaire au prochain démarrage.</p>}
     {status.isError ? <div className="wa-center"><AlertCircle/>Serveur inaccessible<button className="btn btn-secondary" onClick={() => status.refetch()}>Réessayer</button></div>
@@ -176,21 +221,23 @@ export default function WhatsAppInbox({ active = true, dismiss }: { active?: boo
             <li>Sur le téléphone, ouvrez WhatsApp Business puis <strong>Appareils connectés</strong> dans le menu ou les réglages.</li>
             <li>Choisissez <strong>Connecter un appareil</strong> et scannez le code affiché ici.</li>
           </ol>
-          <div className="wa-note"><ShieldCheck size={20}/><p>Les administrateurs et les appelants verront les nouveaux messages privés du numéro, y compris ceux reçus hors Facebook. Utilisez un numéro dédié aux clients.</p></div>
+          <div className="wa-note"><ShieldCheck size={20}/><p>Les administrateurs et les appelants verront les échanges privés des 7 derniers jours et les nouveaux messages, y compris les réponses du téléphone et les échanges hors Facebook. Utilisez un numéro dédié aux clients.</p></div>
         </div>
         <div className="wa-scan">
           {data.state === 'qr' && data.qr ?
             <><img width="280" height="280" src={data.qr} alt="QR code WhatsApp à scanner uniquement avec votre téléphone professionnel"/>
-              <strong>Scannez ce code sans le partager</strong><p>Il se renouvelle automatiquement.</p></>
+              <strong>Scannez ce code sans le partager</strong><p>Il se renouvelle automatiquement.</p>
+              {data.reason === 'backup' && <p role="alert">La session sauvegardée est illisible. Scannez le code pour rétablir la connexion.</p>}</>
             : data.state === 'offline' || data.state === 'error' ?
             <><div className="wa-art"><QrCode size={78} strokeWidth={1.55} aria-hidden="true"/></div>
-              {data.state === 'error' && <p role="alert">Connexion interrompue. Vérifiez les appareils connectés du téléphone puis réessayez.</p>}
+              {(reason || data.state === 'error') && <p role="alert">{reason || connectionReasons.disconnected}</p>}
               <button className="btn btn-primary" disabled={busy} onClick={() => action.mutate('connect')}>
                 {busy ? 'Démarrage…' : 'Connecter WhatsApp'}</button>
               <p>Affiche un QR code ou reprend la connexion de l’équipe.</p>
               <p>Cette connexion non officielle peut entraîner la suspension du numéro par WhatsApp.</p></>
-            : <><Loader2 size={40} className="animate-spin"/><strong>{states[data.state]}</strong></>}
-          {['starting', 'qr'].includes(data.state) && <button className="btn btn-secondary" disabled={busy} onClick={reset}>Annuler</button>}
+            : <><Loader2 size={40} className="animate-spin"/><strong role="status">{states[data.state]}</strong>
+              {data.state === 'starting' && <p>Le QR code peut mettre quelques instants à apparaître.</p>}</>}
+          {pairing(data.state) && <button className="btn btn-secondary" disabled={busy} onClick={() => action.mutate('cancel')}>Annuler</button>}
         </div>
       </section>}
   </div>;

@@ -158,6 +158,63 @@ function photoForm(lastId, text, bytes = png, type = 'image/png') {
   return data;
 }
 
+test('Conflit, expiration et annulation du QR préservent la sauvegarde et permettent de recommencer', async t => {
+  const box = new WebInbox(null, () => new FakeClient());
+  const request = await serve(t, box);
+  let deleted = 0;
+  box.store = {delete: async () => deleted++};
+  for (const [cause,reason] of [['CONFLICT','conflict'],['Max qrcode retries reached','expired']]) {
+    box.connect();
+    const client = box.client;
+    await client.listeners('qr')[0]('faux-code');
+    client.emit('disconnected',cause);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(box.state,'error');
+    assert.equal(box.status(true).reason,reason);
+    assert.equal(box.status(false).reason,undefined);
+    assert.equal(box.status(true).qr,undefined);
+    assert.ok(client.closed && !client.loggedOut);
+  }
+  await request('/connect','ADMIN',{});
+  const client = box.client;
+  const stale = client.listeners('qr')[0]('ancien-code');
+  client.emit('authenticated');
+  await stale;
+  assert.equal(box.state,'syncing');
+  assert.equal(box.qr,null);
+  assert.equal((await request('/cancel','APPELANT',{})).status,403);
+  assert.equal((await request('/cancel','ADMIN',{})).status,200);
+  assert.ok(client.closed && !client.loggedOut);
+  assert.equal(deleted,0);
+  assert.equal(box.state,'offline');
+});
+
+test('Reprise unique à la connexion, relance et suivi réservés aux administrateurs', async t => {
+  const box = new WebInbox(null, () => new FakeClient());
+  const request = await serve(t, box);
+  assert.equal((await request('/sync','ADMIN',{})).status,503);
+  box.connect();
+  let release, calls = 0;
+  box.client.getChats = () => new Promise(resolve => { calls++; release = resolve; });
+  box.client.emit('ready');
+  assert.equal((await request('/cancel','ADMIN',{})).status,409);
+  assert.equal((await request('/sync','APPELANT',{})).status,403);
+  assert.equal((await request('/sync','ADMIN',{})).status,202);
+  assert.equal((await (await request('/status')).json()).history,undefined);
+  assert.equal(box.status(true).history.state,'running');
+  assert.equal(calls,1);
+  release([{id:{_serialized:'123456@g.us'}}]);
+  await box.syncTask;
+  assert.deepEqual(box.status(true).history,{state:'done',threads:0,messages:0,failed:0});
+  assert.equal((await request('/sync','ADMIN',{})).status,202);
+  assert.equal(calls,2);
+  const pending = box.syncTask;
+  await box.stop();
+  release([]);
+  await pending;
+  assert.equal(box.status(true).history,undefined);
+});
+
 test('Une photo par couleur, références conservées et choix valides uniquement', () => {
   const file = { mimetype:'image/png', buffer:png };
   const parse = (rows, files = [], couleurs = []) => readColors(JSON.stringify(rows),files,{couleurs});
@@ -522,8 +579,9 @@ test('Un seul accueil au premier message, compteur et attente conservés jusqu�
   const history = async () => (await (await request(path)).json()).messages;
   const entries = await history();
   assert.equal(entries.length,3);
-  assert.equal(entries[1].agentName, greetingAuthor);
-  assert.equal(entries[1].outgoing, true);
+  const greeting = entries.find(row => row.outgoing);
+  assert.equal(greeting.agentName, greetingAuthor);
+  assert.equal(greeting.text, greetingText);
   const unread = async () => (await (await request('/unread')).json()).total;
   assert.equal(await unread(),2);
   assert.equal((await request(path+'/reply',null,{text:'Bonjour !',lastId:entries[2].id})).status,200);
@@ -609,7 +667,7 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   assert.equal(history.messages[1].agentName, 'Awa Test');
   assert.equal((await (await request('/threads?waiting=true')).json()).threads.length,0);
   assert.equal((await unread('ADMIN')).total,0);
-  for (const id of ['client-2','client-3']) client.emit('message_create', {...sample,id:{id}});
+  for (const id of ['client-2','client-3']) client.emit('message_create', {...sample,timestamp:Math.floor(Date.now()/1000),id:{id}});
   await box.tasks.get(customer);
   assert.deepEqual(await unread('ADMIN'), {total:2,byThread:{[thread.id]:2}});
   const entries = (await (await request(path)).json()).messages;
@@ -624,7 +682,7 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   assert.equal((await send()).status,404);
   box.account = fixture;
   assert.equal((await unread()).total,1);
-  const photo = {...sample,type:'image',hasMedia:true,body:'Mon colis',id:{id:'photo',_serialized:'false_' + customer + '_photo'},
+  const photo = {...sample,timestamp:Math.floor(Date.now()/1000),type:'image',hasMedia:true,body:'Mon colis',id:{id:'photo',_serialized:'false_' + customer + '_photo'},
     async downloadMediaStream() { return {mimetype:'image/png',stream:[png]}; }};
   client.getMessageById = async key => key === photo.id._serialized ? photo : null;
   client.emit('message_create',photo);
@@ -674,7 +732,7 @@ test('Deux agents, une seule réponse, destinataire imposé et historique isolé
   const queue = (await (await request(path)).json()).messages.slice(-5);
   assert.deepEqual(queue.map(m => m.text), ['Collection', '', '', '', '']);
   assert.equal(queue.at(-1).id, lastId);
-  client.emit('message_create', {...sample, id: {id:'incoming-after-photos'}});
+  client.emit('message_create', {...sample, timestamp:Math.floor(Date.now()/1000), id: {id:'incoming-after-photos'}});
   await box.tasks.get(customer);
   assert.equal((await request(path + '/reply/photo', null, photoForm(lastId))).status, 409);
   assert.equal(client.sent.length, before + 5);
@@ -712,6 +770,19 @@ test('Stockage cloud chiffré et dissociation sur une archive fictive', async t 
   const wrongKey = new InboxStore(db, directory, 'different-test-key');
   await assert.rejects(wrongKey.extract({path:join(directory, 'unused.zip')}));
   await restored.disconnect();
+  const fallback = new InboxAuth({store:wrongKey,dataPath:directory,backupSyncIntervalMs:60000});
+  const client = new EventEmitter();
+  client.options = {puppeteer:{}};
+  let error = false;
+  client.on('inbox_restore_error', () => { error = true; });
+  fallback.setup(client);
+  await fallback.beforeBrowserInitialized();
+  assert.equal(error,true);
+  assert.equal(fallback.store,wrongKey);
+  assert.deepEqual(await fs.readdir(fallback.userDataDir),[]);
+  await fallback.destroy();
+  assert.equal(await store.sessionExists(),true);
+  await restored.logout();
   assert.equal(await store.sessionExists(),false);
 });
 

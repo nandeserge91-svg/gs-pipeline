@@ -4,8 +4,10 @@ import QRCode from 'qrcode';
 import web from 'whatsapp-web.js';
 import { InboxAuth, InboxStore } from './web-inbox-store.js';
 import { InboxUpdates } from './inbox-updates.js';
+import { syncHistory } from './web-inbox-history.js';
 
 export const privateChat = /^\d{5,22}@(c\.us|lid)$/;
+export const latestEntry = [{sentAt: 'desc'}, {id: 'desc'}];
 // Les réponses humaines ont un agentId ou proviennent du téléphone (nom nul).
 // Conserver ce libellé pour identifier aussi les accueils déjà enregistrés.
 export const greetingAuthor = 'Accueil automatique';
@@ -82,7 +84,7 @@ export function parseEvent(msg) {
       remoteId: msg.id.id, outgoing: Boolean(msg.fromMe),
       ...(photo && { photoId: msg.id._serialized || [Boolean(msg.fromMe), chat, msg.id.id].join('_') }),
       text: text.replaceAll('\0', '').slice(0, 16000),
-      sentAt: new Date(msg.timestamp ? msg.timestamp * 1000 : Date.now())
+      sentAt: new Date((msg.timestamp || Math.floor(Date.now() / 1000)) * 1000)
     }
   };
 }
@@ -96,7 +98,7 @@ export async function saveEvent(db, account, event, agent, onChange) {
   const result = await db.$transaction(async tx => {
     const where = { account_chat: { account, chat } };
     let thread = await tx.webInboxThread.findUnique({ where });
-    if (!thread && entry.outgoing) return;
+    if (!thread && entry.outgoing && agent) return;
     const first = !thread;
     if (!thread) thread = await tx.webInboxThread.create({ data: { account, chat, name } });
     const threadId = thread.id;
@@ -108,7 +110,12 @@ export async function saveEvent(db, account, event, agent, onChange) {
       return { id: previous.id, threadId, changed: Boolean(attribute) };
     }
     const saved = await tx.webInboxEntry.create({ data: { threadId, ...entry, ...attribution }, select: { id: true } });
-    if (agent !== automatic) await tx.webInboxThread.update({ where, data: { name, waiting: !entry.outgoing } });
+    // Une arrivée tardive ne doit pas rouvrir ou clôturer une demande plus récente.
+    if (first || entry.sentAt >= thread.updatedAt) {
+      await tx.webInboxThread.update({ where, data: {
+        name, updatedAt: entry.sentAt, ...(agent !== automatic && {waiting: !entry.outgoing})
+      } });
+    }
     return { id: saved.id, threadId, changed: true, first };
   });
   // Prévenir les écrans seulement après validation de la transaction.
@@ -156,7 +163,7 @@ function createClient(store) {
   }
   return new InboxClient({
     authStrategy, puppeteer,
-    webVersionCache: { type: 'none' }, qrMaxRetries: 6, authTimeoutMs: 90000
+    webVersionCache: { type: 'none' }, qrMaxRetries: 6, authTimeoutMs: 90000, takeoverOnConflict: false
   });
 }
 
@@ -251,7 +258,9 @@ export class WebInbox {
       if (this.state !== 'offline') return;
       try {
         if (await this.store.sessionExists() && this.state === 'offline') this.connect();
-      } catch { this.state = 'error'; }
+      } catch {
+        if (this.state === 'offline') { this.reason = 'backup'; this.state = 'error'; }
+      }
     }, 30000);
     this.restore.unref();
   }
@@ -269,10 +278,34 @@ export class WebInbox {
   status(admin) {
     return {
       state: this.state, warning: this.warning || false,
+      ...(admin && this.reason && {reason: this.reason}),
+      ...(admin && this.history && {history: this.history}),
       ...(admin && this.backupError && { backupError: true }),
       number: this.account?.endsWith('@c.us') ? '+' + this.account.split('@')[0] : null,
       ...(admin && this.state === 'qr' && { qr: this.qr })
     };
+  }
+
+  synchronize() {
+    const {client, account} = this;
+    if (this.state !== 'ready' || !account || !client?.getChats) return false;
+    if (this.history?.state === 'running') return true;
+    const history = {state: 'running', threads: 0, messages: 0, failed: 0};
+    this.history = history;
+    const active = () => this.client === client && this.account === account &&
+      this.state === 'ready' && this.history === history;
+    const progress = counts => { if (active()) Object.assign(history, counts); };
+    this.updates.reset();
+    this.syncTask = syncHistory(this, client, account, active, progress).then(counts => {
+      if (!active()) return;
+      progress(counts);
+      history.state = !counts.threads && counts.failed ? 'error' : 'done';
+    }).catch(() => {
+      if (active()) history.state = 'error';
+    }).finally(() => {
+      if (active()) this.updates.reset();
+    });
+    return true;
   }
 
   connect() {
@@ -280,47 +313,61 @@ export class WebInbox {
     clearTimeout(this.restore);
     const client = this.factory(this.store);
     this.client = client;
+    this.reason = undefined;
     this.state = 'starting';
     this.warning = false;
     this.backupError = false;
     const current = () => this.client === client;
-    const fail = () => { if (current()) void this.stop(false, 'error'); };
-    const watchdog = setTimeout(fail, 210000);
-    watchdog.unref();
-    this.watchdog = watchdog;
-    client.on('qr', async code => {
+    const fail = (reason = 'browser') => {
       if (!current()) return;
+      this.reason = reason;
+      void this.stop(false, 'error');
+    };
+    const watch = (ms, reason) => {
+      clearTimeout(this.watchdog);
+      this.watchdog = setTimeout(() => fail(reason), ms);
+      this.watchdog.unref();
+    };
+    watch(120000, 'timeout');
+    client.on('qr', async code => {
+      if (!current() || this.state === 'ready') return;
       const revision = ++this.qrRevision;
-      this.state = 'starting';
       try {
         const image = await QRCode.toDataURL(code, { width: 300, margin: 4 });
-        if (!current() || this.qrRevision !== revision || this.state !== 'starting') return;
+        if (!current() || this.qrRevision !== revision) return;
         this.qr = image;
-        this.state = 'qr';
+        watch(90000, 'expired');
+        if (this.state === 'qr') this.updates.reset();
+        else this.state = 'qr';
       } catch { fail(); }
     });
     client.on('authenticated', () => {
       if (!current()) return;
+      ++this.qrRevision;
+      watch(180000, 'timeout');
       this.qr = null;
       this.state = 'syncing';
     });
     let readyAt;
     client.on('ready', () => {
       if (!current()) return;
-      clearTimeout(watchdog);
+      clearTimeout(this.watchdog);
+      ++this.qrRevision;
       this.qr = null;
       const account = client.info?.wid?._serialized;
       if (!privateChat.test(account)) return fail();
       this.account = account;
+      this.reason = undefined;
       readyAt = Math.floor(Date.now() / 1000);
       this.state = 'ready';
+      this.synchronize();
     });
     client.on('message_create', msg => {
       if (!current() || this.state !== 'ready') return;
       const event = parseEvent(msg);
       if (!event || event.chat === this.account) return;
       const account = this.account;
-      // Ignorer les reprises d'historique, groupes, échos et messages du téléphone.
+      // Réserver l'accueil aux nouveaux messages entrants reçus en direct.
       const incoming = !event.entry.outgoing && Number.isFinite(msg.timestamp) && msg.timestamp >= readyAt;
       const echo = event.entry.outgoing && event.entry.text === greetingText && this.greetings.has(account + '/' + event.chat);
       this.run(event.chat, () => this.record(account, event, echo ? automatic : undefined, incoming ? client : undefined))
@@ -335,9 +382,19 @@ export class WebInbox {
       this.backupError = true;
       this.updates.reset();
     });
-    client.on('auth_failure', fail);
-    client.on('inbox_navigation_error', fail);
-    client.on('disconnected', reason => { if (current()) void this.stop(false, 'offline', reason === 'LOGOUT'); });
+    client.on('inbox_restore_error', () => {
+      if (current()) { this.reason = 'backup'; this.updates.reset(); }
+    });
+    client.on('auth_failure', () => fail('auth'));
+    client.on('inbox_navigation_error', () => fail());
+    client.on('disconnected', reason => {
+      if (!current()) return;
+      if (reason === 'LOGOUT') return void this.stop(false, 'offline', true);
+      if (reason === 'CONFLICT') return fail('conflict');
+      if (reason === 'DEPRECATED_VERSION') return fail('version');
+      if (reason === 'Max qrcode retries reached') return fail('expired');
+      fail('disconnected');
+    });
     this.qrRevision = 0;
     // Le lancement de Chrome peut se terminer après une annulation immédiate.
     let attached = false;
@@ -346,11 +403,11 @@ export class WebInbox {
       attached = true;
       clearInterval(watchBrowser);
       if (!current()) void client.destroy().catch(() => {});
-      else client.pupBrowser.once('disconnected', fail);
+      else client.pupBrowser.once('disconnected', () => fail());
     };
     const watchBrowser = setInterval(attachBrowser, 300);
     watchBrowser.unref();
-    client.initialize().catch(fail).finally(() => {
+    client.initialize().catch(() => fail()).finally(() => {
       clearInterval(watchBrowser);
       attachBrowser();
     });
@@ -362,6 +419,8 @@ export class WebInbox {
     if (!client) return;
     const ready = this.state === 'ready';
     this.state = 'closing';
+    this.history = this.syncTask = undefined;
+    if (next === 'offline') this.reason = undefined;
     this.client = this.qr = this.account = null;
     clearTimeout(this.watchdog);
     try {
@@ -372,7 +431,7 @@ export class WebInbox {
       await client.destroy().catch(() => {});
       next = 'error';
     }
-    if ((logout || revoked) && this.store) {
+    if (((logout && ready) || revoked) && this.store) {
       try { await this.store.delete(); } catch { next = 'error'; }
     }
     this.state = next;
@@ -420,7 +479,7 @@ export class WebInbox {
     if (!thread || !privateChat.test(thread.chat)) return { code: 404 };
     const client = this.client;
     return this.run(thread.chat, async () => {
-      const latest = await this.db.webInboxEntry.findFirst({ where: { threadId }, orderBy: { id: 'desc' } });
+      const latest = await this.db.webInboxEntry.findFirst({ where: { threadId }, orderBy: latestEntry });
       if (!latest || latest.id !== lastId) return { code: 409 };
       if (!client || this.client !== client || this.account !== account || this.state !== 'ready') return { code: 503 };
       const content = photo
