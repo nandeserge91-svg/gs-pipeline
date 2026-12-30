@@ -1,5 +1,6 @@
 import { orderOptions, ProductOptionError } from './product-options.js';
 import { calculatePriceByQuantity } from './price-by-quantity.util.js';
+import { applyRetargetingDiscount } from './campaign-source.util.js';
 
 export function orderLines(order) {
   return order.articles?.length ? order.articles : [order];
@@ -44,7 +45,22 @@ export function inboxOrderProduct({inboxCard, ...product}) {
   return product;
 }
 
-export async function manualArticles(db, input, { whatsapp = false } = {}) {
+// Une option retirée du catalogue ou propre à WhatsApp peut rester sur sa
+// fiche d'origine. Ne jamais étendre la palette du produit pour les autres lignes.
+function choicesForLine(product, line, previousOrder) {
+  if (!previousOrder) return orderOptions(product, line);
+  const previous = orderLines(previousOrder).filter(item => item.productId === product.id);
+  const allowed = { ...product };
+  for (const [field, list] of [['codeModele', 'codesModele'], ['couleur', 'couleurs'], ['taille', 'tailles']]) {
+    const value = line[field];
+    if (typeof value === 'string' && value && previous.some(item => item[field] === value)) {
+      allowed[list] = [value];
+    }
+  }
+  return orderOptions(allowed, line);
+}
+
+export async function manualArticles(db, input, { whatsapp = false, previousOrder } = {}) {
   if (!Array.isArray(input) || !input.length || input.length > 100) {
     throw new ProductOptionError('Indiquez de 1 à 100 articles.');
   }
@@ -68,19 +84,30 @@ export async function manualArticles(db, input, { whatsapp = false } = {}) {
     const product = byId.get(productId);
     if (!product) throw new ProductOptionError('Article ' + (i + 1) + ' · Produit indisponible.');
     try {
-      return { productId, produitNom: product.nom, quantite, ...orderOptions(product, line) };
+      return { productId, produitNom: product.nom, quantite, ...choicesForLine(product, line, previousOrder) };
     } catch (error) {
       if (!(error instanceof ProductOptionError)) throw error;
       throw new ProductOptionError('Article ' + (i + 1) + ' · ' + error.message);
     }
   });
 
+  // Une correction de modèle, couleur ou taille ne doit pas remplacer le prix
+  // du tunnel. Comparer les quantités par fiche, même si les lignes ont changé.
+  const previous = previousOrder && orderProducts(previousOrder);
+  const keepPrice = previous && previous.length === counts.size &&
+    previous.every(line => counts.get(line.productId) === line.quantite);
+
   // Même tarif par quantité pour toutes les variantes de la fiche. Attribuer
   // les arrondis en FCFA par cumul pour que les lignes donnent le total exact.
   let montant = 0;
   for (const [id, qty] of counts) {
-    const price = calculatePriceByQuantity(byId.get(id), qty);
-    if (!Number.isFinite(price) || price <= 0) throw new ProductOptionError('Vérifiez le prix de ' + byId.get(id).nom + '.');
+    const price = keepPrice
+      ? previous.find(line => line.productId === id).montant
+      : calculatePriceByQuantity(byId.get(id), qty);
+    // Une remise antérieure peut avoir absorbé la totalité d'une ligne.
+    if (!Number.isFinite(price) || price < 0 || (!keepPrice && !price)) {
+      throw new ProductOptionError('Vérifiez le prix de ' + byId.get(id).nom + '.');
+    }
     montant += price;
     let units = 0;
     let allocated = 0;
@@ -92,6 +119,23 @@ export async function manualArticles(db, input, { whatsapp = false } = {}) {
       allocated = subtotal;
     }
   }
+  if (keepPrice) {
+    if (Math.abs(montant - previousOrder.montant) > 0.000001) {
+      throw new ProductOptionError('Les montants des articles ne correspondent pas au total de la commande.');
+    }
+    montant = previousOrder.montant;
+  } else if (previousOrder) {
+    const discounted = applyRetargetingDiscount(montant, previousOrder.sourceCampagne);
+    let remaining = montant - discounted;
+    for (const line of articles) {
+      if (!remaining) break;
+      const deduction = Math.min(line.montant, remaining);
+      line.montant -= deduction;
+      remaining -= deduction;
+    }
+    montant = discounted;
+  }
+  if (!Number.isFinite(montant) || montant <= 0) throw new ProductOptionError('Le total de la commande doit être positif.');
   if (articles.length === 1) return articles[0];
   return { articles, quantite, montant, produitNom: articles.map(articleName).join(' + '), productId: null };
 }

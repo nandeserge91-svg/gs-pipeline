@@ -3,18 +3,16 @@ import { useMemo, useState, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Phone, Search, RefreshCw, Truck, Zap, Clock, Calendar, Trash2, ArrowUpCircle, ArrowDownCircle, Plus,
-  Pin, PackagePlus, Package, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, PhoneOff, CheckCircle, X, StickyNote,
+  Pin, PackagePlus, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, PhoneOff, CheckCircle, X, StickyNote,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { ordersApi, rdvApi } from '@/lib/api';
 import { formatCurrency } from '@/utils/statusHelpers';
-import { CallCard, type CallOrder as Order } from './CallCard';
+import { CallCard, OrderActions, type CallOrder as Order } from './CallCard';
 import './CallQueue.css';
 import ExpeditionModal from '@/components/modals/ExpeditionModal';
 import ExpressModal from '@/components/modals/ExpressModal';
-import CreateOrderModal from '@/components/modals/CreateOrderModal';
-import { ArticleQuantities } from '@/components/ArticleQuantities';
-import ApercuMontantQuantite from '@/components/ApercuMontantQuantite';
+import OrderFormModal, { type CallForm } from '@/components/modals/CreateOrderModal';
 import { useAuthStore } from '@/store/authStore';
 
 // 🚀 PAGINATION SERVEUR
@@ -61,24 +59,18 @@ export default function Orders() {
   const [note, setNote] = useState('');
   const [showExpeditionModal, setShowExpeditionModal] = useState(false);
   const [showExpressModal, setShowExpressModal] = useState(false);
-  const [showCreateOrderModal, setShowCreateOrderModal] = useState(false);
+  const [orderForm, setOrderForm] = useState<CallForm | null>(null);
   const [showRdvModal, setShowRdvModal] = useState(false);
   const [rdvDate, setRdvDate] = useState('');
   const [rdvNote, setRdvNote] = useState('');
-  const [showQuantiteModal, setShowQuantiteModal] = useState(false);
-  const [newQuantite, setNewQuantite] = useState(1);
-  const [quantities, setQuantities] = useState<number[]>([]);
-  const unchanged = selectedOrder?.articles?.length
-    ? quantities.some(n => n < 1 || !Number.isInteger(n)) || quantities.every((n, i) => n === selectedOrder.articles?.[i].quantite)
-    : newQuantite === selectedOrder?.quantite;
   const [selectedOrderIds, setSelectedOrderIds] = useState<number[]>([]);
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [currentPage, setCurrentPage] = useState(1); // 🆕 Pagination
   const queryClient = useQueryClient();
   const { user } = useAuthStore();
 
-  // Vérifier si l'utilisateur peut modifier la quantité (Admin ou Gestionnaire)
-  const canEditQuantite = user?.role === 'ADMIN' || user?.role === 'GESTIONNAIRE';
+  // Même autorisation que la modification des articles côté serveur.
+  const canEditOrder = user?.role === 'ADMIN' || user?.role === 'GESTIONNAIRE';
   
   // Vérifier si l'utilisateur peut supprimer des commandes (Admin uniquement)
   const canDeleteOrders = user?.role === 'ADMIN';
@@ -154,20 +146,6 @@ export default function Orders() {
     },
   });
 
-  const updateQuantiteMutation = useMutation({
-    mutationFn: ({ orderId, quantite }: { orderId: number; quantite: number }) => 
-      ordersApi.updateQuantite(orderId, quantite, quantities.length ? quantities : undefined),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['appelant-orders'] });
-      setShowQuantiteModal(false);
-      setSelectedOrder(null);
-      toast.success('✅ Quantité modifiée avec succès');
-    },
-    onError: (error: any) => {
-      toast.error(error.response?.data?.error || 'Erreur lors de la modification');
-    },
-  });
-
   const deleteOrdersMutation = useMutation({
     mutationFn: (orderIds: number[]) => ordersApi.deleteMultiple(orderIds),
     onSuccess: (data) => {
@@ -221,24 +199,10 @@ export default function Orders() {
     });
   };
 
-  const handleEditQuantite = (order: Order) => {
-    setSelectedOrder(order);
-    setNewQuantite(order.quantite);
-    setQuantities(order.articles?.map(line => line.quantite) || []);
-    setShowQuantiteModal(true);
-  };
-
-  const handleUpdateQuantite = () => {
-    if (!selectedOrder) return;
-    if (newQuantite < 1) {
-      toast.error('La quantité doit être au minimum 1');
-      return;
-    }
-    updateQuantiteMutation.mutate({
-      orderId: selectedOrder.id,
-      quantite: quantities.length ? quantities.reduce((sum, n) => sum + n, 0) : newQuantite,
-    });
-  };
+  const actionsFor = (order: Order) => ({
+    edit: canEditOrder ? () => setOrderForm({ mode: 'edit', order }) : undefined,
+    additional: () => setOrderForm({ mode: 'additional', order }),
+  });
 
   const handleToggleOrder = (orderId: number) => {
     setSelectedOrderIds(prev => 
@@ -366,10 +330,6 @@ export default function Orders() {
     setRdvNote('');
     setSelectedOrder(null);
   };
-  const closeQuantity = () => {
-    setShowQuantiteModal(false);
-    setSelectedOrder(null);
-  };
   const changePage = (page: number) => {
     setCurrentPage(page);
     window.scrollTo(0, 0);
@@ -390,7 +350,7 @@ export default function Orders() {
             onClick={() => refetch()} disabled={isFetching}>
             <RefreshCw size={17} className={isFetching ? 'animate-spin' : ''} />
           </button>
-          <button type="button" className="btn btn-accent" onClick={() => setShowCreateOrderModal(true)}>
+          <button type="button" className="btn btn-accent" onClick={() => setOrderForm({ mode: 'create' })}>
             <Plus size={18} />Nouvelle commande
           </button>
         </div>
@@ -454,7 +414,7 @@ export default function Orders() {
           {orders.map(order =>
             <CallCard key={order.id} order={order} selected={selectedOrderIds.includes(order.id)}
               toggle={canSelect ? () => handleToggleOrder(order.id) : undefined}
-              edit={canEditQuantite ? () => handleEditQuantite(order) : undefined}
+              {...actionsFor(order)}
               process={() => setSelectedOrder(order)} schedule={() => handleProgrammerRdv(order)} />
           )}
         </section>
@@ -471,15 +431,16 @@ export default function Orders() {
         </div>
       </nav>}
 
-      {selectedOrder && !showRdvModal && !showQuantiteModal && !showExpeditionModal && !showExpressModal && (
+      {selectedOrder && !showRdvModal && !orderForm && !showExpeditionModal && !showExpressModal && (
         <CallDialog title="Traiter l’appel" icon={<Phone size={19} />} close={closeTreatment} busy={processing}>
           <div className="call-overview">
             <h3>{selectedOrder.clientNom}</h3>
-            <p>{[selectedOrder.clientVille, selectedOrder.clientAdresse].filter(Boolean).join(' · ')}</p>
+            <p>{[selectedOrder.clientVille, selectedOrder.clientCommune, selectedOrder.clientAdresse].filter(Boolean).join(' · ')}</p>
             <a href={'tel:' + selectedOrder.clientTelephone}>{selectedOrder.clientTelephone}</a>
             <div><span>{productWithQuantity(selectedOrder)}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
             {selectedOrder.noteGestionnaire && <p className="call-note"><StickyNote size={15} />{selectedOrder.noteGestionnaire}</p>}
           </div>
+          <OrderActions {...actionsFor(selectedOrder)} disabled={processing} />
           <label className="call-field">Note facultative
             <textarea value={note} onChange={event => setNote(event.target.value)} className="input" rows={2}
               placeholder="Ajouter une note…" />
@@ -543,28 +504,6 @@ export default function Orders() {
         </CallDialog>
       )}
 
-      {showQuantiteModal && selectedOrder && (
-        <CallDialog title="Modifier la quantité" icon={<Package size={19} />} close={closeQuantity} busy={updateQuantiteMutation.isPending}>
-          <div className="call-overview">
-            <h3>{selectedOrder.clientNom}</h3>
-            <p>{selectedOrder.orderReference}</p>
-            <div><span>{productWithQuantity(selectedOrder)}</span><strong>{formatCurrency(selectedOrder.montant)}</strong></div>
-          </div>
-          {selectedOrder.articles?.length ? <ArticleQuantities order={selectedOrder} quantities={quantities} onChange={setQuantities}/> : <>
-          <label className="call-field">Nouvelle quantité
-            <input type="number" min="1" value={newQuantite} required
-              onChange={e => setNewQuantite(parseInt(e.target.value) || 1)} className="input" />
-          </label>
-          <ApercuMontantQuantite order={selectedOrder} quantite={newQuantite} />
-          </>}
-          <div className="call-modal-actions">
-            <button type="button" onClick={closeQuantity} className="btn btn-secondary" disabled={updateQuantiteMutation.isPending}>Annuler</button>
-            <button onClick={handleUpdateQuantite} disabled={unchanged || updateQuantiteMutation.isPending}
-              className="btn btn-primary">{updateQuantiteMutation.isPending ? 'Modification…' : 'Confirmer'}</button>
-          </div>
-        </CallDialog>
-      )}
-
       {showDeleteConfirmModal && (
         <CallDialog title="Confirmer la suppression" icon={<Trash2 size={19} />}
           close={() => setShowDeleteConfirmModal(false)} busy={deleteOrdersMutation.isPending}>
@@ -582,7 +521,21 @@ export default function Orders() {
         </CallDialog>
       )}
 
-      {showCreateOrderModal && <CreateOrderModal onClose={() => setShowCreateOrderModal(false)} />}
+      {orderForm && <OrderFormModal call={orderForm}
+        onClose={() => setOrderForm(null)}
+        onUpdated={updated => {
+          // Reprendre le même appel et sa note, avec les nouvelles coordonnées et le bon total.
+          setSelectedOrder(active => active?.id === updated.id ? updated : active);
+        }}
+        onConflict={async () => {
+          const result = await refetch();
+          if (!selectedOrder) return;
+          const current = !result.isError && result.data?.orders?.find((item: Order) => item.id === selectedOrder.id);
+          if (current && !current.rdvProgramme && ['A_APPELER', 'NOUVELLE'].includes(current.status)) {
+            setSelectedOrder(current);
+          } else closeTreatment();
+        }}
+      />}
     </div>
   );
 }

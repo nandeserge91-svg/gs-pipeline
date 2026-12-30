@@ -124,8 +124,21 @@
 .call-price strong {font-size:17px; font-weight:800; letter-spacing:-.02em}
 .ag-calls .call-price > div {gap:6px; min-height:32px; font-size:13px; color:var(--ag-muted)}
 .call-price b {color:var(--ag-ink)}
-.call-price button {width:32px; height:32px; border-radius:9px}
-.call-price button:hover {color:var(--ag-teal); background:#e3f5f1}
+.call-order-actions {display:flex; gap:8px; flex-wrap:wrap}
+.call-order-actions button {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px;
+  flex:1 0 auto; min-height:36px; border-radius:10px; padding:6px 9px;
+  background:#eef7f5; color:#09645e; font-size:12px; font-weight:750;
+}
+.call-order-actions button:hover {background:#dbf1ed}
+.call-card .call-order-actions {margin-block:-5px -3px}
+/* Sur téléphone, garder les boutons des fiches dégagés pendant le défilement. */
+@media (max-width:1023px) {
+  .ag-content:has(.ag-calls) + .wa-launch[aria-expanded=false] {
+    top:11px; right:72px; bottom:auto; width:42px; height:42px;
+  }
+  .ag-content:has(.ag-calls) + .wa-launch[aria-expanded=false] svg {width:27px; height:27px}
+}
 .call-next .btn {font-size:13px; padding:8px 10px; flex:1; border-radius:10px}
 .call-next .btn-primary {flex:1.3}
 .call-card footer {font-size:11.5px; color:var(--ag-muted)}
@@ -136,7 +149,9 @@
 .call-paging strong {padding-inline:7px; color:var(--ag-ink); font-size:13px}
 
 /* Fenêtres de la file d’appels */
-body:has(.call-modal[open]) {overflow:hidden}
+body:has(.call-modal[open], .call-form-dialog[open]) {overflow:hidden}
+.call-form-dialog {margin:0; padding:0; width:100%; max-width:none; height:100dvh; max-height:none; background:transparent; border:0}
+.call-form-dialog::backdrop {background:transparent}
 .call-modal {
   margin:auto;
   padding:0;
@@ -215,7 +230,7 @@ body:has(.call-modal[open]) {overflow:hidden}
   .call-switch button {min-height:37px; padding:8px; font-size:12px}
   .call-bulk button {min-height:39px; font-size:12px; padding:7px 9px}
   .call-card {padding:14px}
-  .call-card .call-price button {width:38px; height:36px; background:var(--ag-bg)}
+  .call-order-actions button {min-height:42px}
   .call-next .btn, .call-tel {min-height:44px}
   .call-paging {padding:13px 6px}
   .call-paging button {padding:6px; min-height:39px}

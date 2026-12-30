@@ -76,6 +76,13 @@ export const ordersApi = {
     return data;
   },
 
+  updateDuringCall: async (id: number, orderData: Pick<Order,
+    'updatedAt' | 'clientNom' | 'clientTelephone' | 'clientVille' | 'clientCommune' | 'clientAdresse'
+  > & { articles?: OrderArticle[]; quantite?: number; montant?: number }) => {
+    const { data } = await api.put<{ order: Order }>(`/orders/${id}/appel`, orderData);
+    return data;
+  },
+
   updateStatus: async (id: number, status: string, note?: string) => {
     const { data } = await api.put(`/orders/${id}/status`, { status, note });
     return data;

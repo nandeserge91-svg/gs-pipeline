@@ -1,6 +1,7 @@
 import express from 'express';
 import { moveOrderStock } from '../services/order-stock.service.js';
 import { manualArticles } from '../utils/order-articles.js';
+import { CallOrderConflict, updateCallOrder } from '../utils/call-order.js';
 
 import { body, validationResult } from 'express-validator';
 import { authenticate, authorize } from '../middlewares/auth.middleware.js';
@@ -1005,6 +1006,21 @@ router.post('/:id/attente-paiement', authorize('APPELANT', 'ADMIN', 'GESTIONNAIR
   }
 });
 
+// Corriger la commande pendant l'appel sans la valider ni déclencher d'envoi.
+router.put('/:id/appel', authorize('ADMIN', 'GESTIONNAIRE'), async (req, res) => {
+  try {
+    const order = await updateCallOrder(prisma, Number(req.params.id), req.body, req.user.id);
+    if (!order) return res.status(404).json({ error: 'Commande non trouvée.' });
+    return res.json({ order });
+  } catch (error) {
+    if (error instanceof ProductOptionError) return res.status(400).json({ error: error.message });
+    if (error instanceof CallOrderConflict) return res.status(409).json({ error: error.message });
+    if (error.code === 'P2025') return res.status(409).json({ error: 'Commande modifiée entre-temps. Actualisez la liste.' });
+    console.error('Erreur modification pendant l’appel :', error);
+    return res.status(500).json({ error: 'Erreur lors de la modification de la commande.' });
+  }
+});
+
 // PUT /api/orders/:id/quantite - Modifier la quantité d'une commande (NOUVELLE, A_APPELER, VALIDEE)
 // Accessible uniquement par ADMIN et GESTIONNAIRE
 router.put('/:id/quantite', authorize('ADMIN', 'GESTIONNAIRE'), [
@@ -1040,7 +1056,7 @@ router.put('/:id/quantite', authorize('ADMIN', 'GESTIONNAIRE'), [
       if (order.deliveryType !== 'LOCAL' || !Array.isArray(quantities) || quantities.length !== order.articles.length) {
         return res.status(400).json({ error: 'Indiquez la quantité de chaque article avant attribution.' });
       }
-      const data = await manualArticles(prisma, order.articles.map((line, i) => ({ ...line, quantite: quantities[i] })));
+      const data = await manualArticles(prisma, order.articles.map((line, i) => ({ ...line, quantite: quantities[i] })), { previousOrder: order });
       const updated = await prisma.order.update({
         where: { id: order.id, updatedAt: order.updatedAt },
         data: {

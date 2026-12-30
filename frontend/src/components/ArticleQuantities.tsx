@@ -13,7 +13,7 @@ export function ArticleQuantities({order, quantities, onChange}: Props) {
     queryFn: () => productsApi.getAll({ actif: true }),
   });
   const lines = (order.articles || []).map((line, i) => ({ ...line, quantite: quantities[i] }));
-  const { total, complete } = priceArticles(data?.products || [], lines);
+  const { total, complete } = priceArticles(data?.products || [], lines, order);
   return <div className="space-y-3">
     {lines.map((line, i) => <label key={i} className="flex items-center justify-between gap-3 text-sm">
       <span className="min-w-0 break-words">{productLabel(line)}</span>
