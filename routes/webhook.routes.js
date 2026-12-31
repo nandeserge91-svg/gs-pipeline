@@ -16,6 +16,7 @@ import { readCfaPurchase } from '../services/meta-paid-delivery.service.js';
 import { calculatePriceByQuantity } from '../utils/price-by-quantity.util.js';
 // 💰 Montant envoyé par un tunnel de vente (« montant_total ») : il fait foi sur la fiche produit
 import { lireMontantTunnel } from '../utils/montant-tunnel.util.js';
+import { splitVolantTag, volantFields } from '../utils/habillage-volant.js';
 
 const router = express.Router();
 import prisma from '../config/prisma.js';
@@ -352,6 +353,7 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
     let searchTerm = tag || offre;
     let cleanedSearchTerm = searchTerm;
     let sourceAttribution = parseTaggedProductSource('');
+    let volantTag = null;
     
     if (searchTerm) {
       // Supprimer le préfixe numérique (1_, 2_, 3_) si présent
@@ -366,7 +368,8 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
       // Retirer uniquement la balise publicitaire avant la recherche produit.
       // SCARGEL-TIK trouve donc le produit SCARGEL, sans produit ni stock séparé.
       sourceAttribution = parseTaggedProductSource(cleanedSearchTerm);
-      cleanedSearchTerm = origin?.originProductCode ?? sourceAttribution.productKey;
+      if (!origin) volantTag = splitVolantTag(sourceAttribution.productKey);
+      cleanedSearchTerm = origin?.originProductCode ?? volantTag?.productKey ?? sourceAttribution.productKey;
       
       log('📥 Tag reçu:', searchTerm);
       log('🧹 Tag nettoyé:', cleanedSearchTerm);
@@ -466,6 +469,13 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
     const cleanedPhone = cleanPhoneNumber(telephone);
     log(`📞 Numéro nettoyé Google Sheet: ${telephone} → ${cleanedPhone}`);
 
+    const modelFields = volantFields(product, req.body, volantTag?.model);
+    // Conserver la source historique pour le suivi du produit. Si le catalogue
+    // ne connaît plus le modèle, garder le tag complet pour retrouver le choix.
+    const sourcePage = volantTag && modelFields.codeModele
+      ? searchTerm.replace(/_R[1-5](?=-|$)/i, '')
+      : tag || offre || null;
+
     // Créer la commande avec statut NOUVELLE (apparaîtra dans "À appeler")
     const order = await createSheetOrder(db, {
       clientNom: (nom && nom.trim()) ? nom.trim() : 'À renseigner',
@@ -474,8 +484,9 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
       clientCommune: null,
       clientAdresse: null,
       ...productData,
+      ...modelFields,
       sourceCampagne: sourceAttribution.campaignSource || 'Google Sheet - Bee Venom',
-      sourcePage: tag || offre || null,
+      sourcePage,
       noteGestionnaire: notes || null,
       status: 'NOUVELLE'
     }, origin);
