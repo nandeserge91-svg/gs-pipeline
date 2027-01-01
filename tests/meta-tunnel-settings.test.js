@@ -7,6 +7,20 @@ import { manageTunnel, TunnelError } from '../services/meta-tunnel.service.js';
 const url = 'https://africastoresh.site/serum-or/';
 const pixelId = '1234567890123456';
 const productCode = 'SERUM-OR';
+test('Le tunnel de lampes exige les deux références actives sur le même pixel', async () => {
+  const url = 'https://africastoresh.site/lampe-solaire/';
+  const products = [{ product: { code: 'LAMPE-SOLAIRE-A', actif: true } }];
+  const db = { metaPixel: { findUnique: async () => ({ pixelId, tunnels: [{ url }], observe: true, products }) } };
+  const inspect = () => manageTunnel(db, 5, { url, action: 'inspect' }, async () => (
+    { url, pixelId, productCode: 'LAMPE-SOLAIRE-A', ready: true, revision: 0, mode: 'legacy' }
+  ));
+  assert.match((await inspect()).reason, /LAMPE-SOLAIRE-B/);
+  products.push({ product: { code: 'LAMPE-SOLAIRE-B', actif: false } });
+  assert.equal((await inspect()).ready, false);
+  products[1].product.actif = true;
+  assert.equal((await inspect()).ready, true);
+  assert.equal((await inspect()).productCode, 'LAMPE-SOLAIRE-A / LAMPE-SOLAIRE-B');
+});
 const inspect = { url, action: 'inspect' };
 const activate = { url, action: 'activate', revision: 0 };
 const pause = { url, action: 'pause', revision: 1 };

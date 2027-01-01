@@ -354,6 +354,7 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
     let cleanedSearchTerm = searchTerm;
     let sourceAttribution = parseTaggedProductSource('');
     let volantTag = null;
+    let photoModel = null;
     
     if (searchTerm) {
       // Supprimer le préfixe numérique (1_, 2_, 3_) si présent
@@ -369,6 +370,16 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
       // SCARGEL-TIK trouve donc le produit SCARGEL, sans produit ni stock séparé.
       sourceAttribution = parseTaggedProductSource(cleanedSearchTerm);
       if (!origin) volantTag = splitVolantTag(sourceAttribution.productKey);
+      // En v2, le serveur vient de vérifier le tag complet signé par la boutique.
+      // Ne séparer le modèle du code catalogue que pour les deux pages concernées.
+      if (origin?.tunnelUrl === 'https://africastoresh.site/habillage-volant/' && origin.originProductCode) {
+        volantTag = splitVolantTag(origin.originProductCode);
+        if (volantTag) origin = { ...origin, originProductCode: volantTag.productKey };
+      }
+      if (origin?.tunnelUrl === 'https://africastoresh.site/photogray4455/') {
+        photoModel = /^PHOTOGRAY_([A-Z0-9-]{1,32})$/.exec(origin.originProductCode)?.[1];
+        if (photoModel) origin = { ...origin, originProductCode: 'PHOTOGRAY' };
+      }
       cleanedSearchTerm = origin?.originProductCode ?? volantTag?.productKey ?? sourceAttribution.productKey;
       
       log('📥 Tag reçu:', searchTerm);
@@ -487,7 +498,7 @@ async function receiveSheetOrder(req, res, { verifyOrigin, db, sendMessage, temp
       ...modelFields,
       sourceCampagne: sourceAttribution.campaignSource || 'Google Sheet - Bee Venom',
       sourcePage,
-      noteGestionnaire: notes || null,
+      noteGestionnaire: photoModel ? 'Variante: ' + photoModel : notes || null,
       status: 'NOUVELLE'
     }, origin);
     if (!order) return res.json({ success: true, cfa_uid: origin.uid, duplicate: true });

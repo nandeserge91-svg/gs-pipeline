@@ -78,6 +78,46 @@ function fakeDatabase() {
   };
 }
 
+test('Commandes v2 des cinq pages : conserver la quantité, le prix, la variante et la référence catalogue', async t => {
+  for (const [slug, id, code, option, amount] of [
+    ['photogray4455', 'PHOTOGRAY_M2', 'PHOTOGRAY', 'M2', 7900],
+    ['habillage-volant', 'HABILLAGE-VOLANT_R4', 'HABILLAGE-VOLANT', 'R4', 19000],
+    ['lampe-solaire', 'Lampe-Solaire-A', 'LAMPE-SOLAIRE-A', '', 9500],
+    ['lampe-solaire', 'Lampe-Solaire-B', 'LAMPE-SOLAIRE-B', '', 9500],
+    ['joker-auto', 'Joker-Auto', 'JOKER-AUTO', '', 9800],
+    ['spray-verrue', 'TagRecede', 'TAGRECEDE', '', 16900],
+    ['autre', 'PHOTOGRAY_M2', 'PHOTOGRAY_M2', '', 3000]
+  ]) {
+    const db = fakeDatabase();
+    db.product.findFirst = async ({ where }) => {
+      assert.equal(where.code.equals, code);
+      return { id: 7, code, nom: code, codesModele: ['R4'], prixUnitaire: 1 };
+    };
+    const { post, messages } = fixture(t, db);
+    const quantite = code === 'PHOTOGRAY' ? 1 : 2;
+    const tag = quantite + '_' + id;
+    const origin = { v: 2, uid: randomUUID(), ref: 'AF-835', source: 'facebook', medium: 'paid_social',
+      metaClick: true, campaignId: null, adsetId: null, adId: '12345678',
+      tunnelUrl: 'https://africastoresh.site/' + slug + '/', pixelId: '12345678', tag, amount };
+    const encoded = Buffer.from(JSON.stringify(origin)).toString('base64url');
+    const signature = sign(null, Buffer.from(['afgestion:tunnel:origin:v2', encoded, telephone].join('\n')), privateKey);
+    const body = { nom: 'Test', ville: 'Man', telephone, tag, quantite, montant_total: String(amount),
+      order_id: origin.ref, cfa_origin: encoded + '.' + signature.toString('base64url'), notes: 'Variante: N/A' };
+    assert.equal((await post({ ...body, tag: tag + 'X' })).status, 400);
+    for (const duplicate of [false, true]) {
+      assert.deepEqual((await post(body)).data, { success: true, cfa_uid: origin.uid, duplicate });
+    }
+    assert.equal(messages.length, 1);
+    const order = db.writes[0];
+    assert.equal(order.attribution.create.originProductCode, code);
+    assert.equal(order.clientVille, 'Man');
+    assert.equal(order.quantite, quantite);
+    assert.equal(order.montant, amount);
+    if (code === 'PHOTOGRAY') assert.equal(order.noteGestionnaire, 'Variante: ' + option);
+    if (code === 'HABILLAGE-VOLANT') assert.equal(order.codeModele, option);
+  }
+});
+
 test('CFA signé : nouvel enregistrement atomique, rejeu sans double SMS et aucune trace du contenu', async t => {
   const db = fakeDatabase();
   const { post, messages } = fixture(t, db);

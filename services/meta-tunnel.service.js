@@ -30,10 +30,19 @@ export async function contactStore(db, request) {
   }
 }
 
+function requiredCodes(remote) {
+  if (remote.url === 'https://africastoresh.site/lampe-solaire/' && remote.productCode === 'LAMPE-SOLAIRE-A') {
+    return ['LAMPE-SOLAIRE-A', 'LAMPE-SOLAIRE-B'];
+  }
+  return [remote.productCode];
+}
+
 function reason(pixel, remote) {
   if (remote.pixelId !== pixel.pixelId) return 'Le pixel configuré sur la page diffère de celui d’AFGestion.';
-  const matches = pixel.products.filter(({ product }) => product.code.toUpperCase() === remote.productCode);
-  if (matches.length !== 1 || !matches[0].product.actif) return 'Associez le produit actif ' + remote.productCode + ' à ce pixel.';
+  for (const code of requiredCodes(remote)) {
+    const matches = pixel.products.filter(({ product }) => product.code.toUpperCase() === code);
+    if (matches.length !== 1 || !matches[0].product.actif) return 'Associez le produit actif ' + code + ' à ce pixel.';
+  }
   if (!pixel.observe) return 'Activez « Observer les livraisons dans AFGestion » puis enregistrez.';
   if (!remote.ready) return 'Le connecteur du site ou son API Meta n’est pas prêt pour les achats en production.';
   return null;
@@ -73,7 +82,7 @@ export async function manageTunnel(db, id, body, contact = contactStore) {
   }
   const issue = reason(pixel, remote);
   return {
-    url, productCode: remote.productCode, pixelId: remote.pixelId,
+    url, productCode: requiredCodes(remote).join(' / '), pixelId: remote.pixelId,
     mode: remote.mode, ready: !issue, reason: issue, revision: remote.revision
   };
 }
